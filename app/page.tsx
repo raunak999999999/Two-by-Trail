@@ -24,9 +24,16 @@ const navItems = [
   "Settings",
 ];
 
+const PROTECTED_TABS = new Set([
+  "Connector",
+  "Add Your Experience",
+  "Settings",
+]);
+
 export default function Home() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const [activeTab, setActiveTab] = useState("Dashboard");
   const [darkMode, setDarkMode] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -42,10 +49,56 @@ export default function Home() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
+      if (session?.user) {
+        setShowAuthModal(false);
+      }
     });
 
     return () => subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    async function loadStories() {
+      const { data, error } = await supabase
+        .from("stories")
+        .select("*")
+        .eq("is_approved", true)
+        .order("created_at", { ascending: false });
+
+      if (!error && data && data.length > 0) {
+        const mapped: FieldStory[] = data.map((row) => ({
+          id: row.id,
+          title: row.title,
+          author: row.author,
+          location: row.location,
+          date: row.date,
+          readTime: row.read_time,
+          vibe: row.vibe,
+          excerpt: row.excerpt,
+          content: Array.isArray(row.content) ? row.content : [],
+          likes: row.likes ?? 0,
+        }));
+        setStories(mapped);
+      }
+    }
+    loadStories();
+  }, []);
+
+  const requireAuth = (action?: () => void) => {
+    if (!user) {
+      setShowAuthModal(true);
+      return;
+    }
+    if (action) action();
+  };
+
+  const handleTabChange = (item: string) => {
+    if (!user && PROTECTED_TABS.has(item)) {
+      setShowAuthModal(true);
+      return;
+    }
+    setActiveTab(item);
+  };
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,16 +115,14 @@ export default function Home() {
     setActiveTab("Dashboard");
   };
 
+  const featuredStory = stories[0] ?? INITIAL_STORIES[0];
+
   if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#141716] text-[#C9A24D] font-[family-name:var(--font-space-mono)] text-xs uppercase tracking-widest">
         Loading Two by Trail...
       </div>
     );
-  }
-
-  if (!user) {
-    return <AuthView darkMode={darkMode} />;
   }
 
   return (
@@ -124,7 +175,7 @@ export default function Home() {
               return (
                 <button
                   key={item}
-                  onClick={() => setActiveTab(item)}
+                  onClick={() => handleTabChange(item)}
                   className={`text-left px-3.5 py-2.5 rounded-lg text-sm font-medium transition flex items-center justify-between ${
                     isActive
                       ? darkMode
@@ -145,7 +196,7 @@ export default function Home() {
           </nav>
         </div>
 
-        {/* Bottom Controls: Theme Switch & Logout */}
+        {/* Bottom Controls: Theme Switch & Sign In / Logout */}
         <div className="pt-5 border-t border-[#C9A24D]/20 flex flex-col gap-2">
           <button
             onClick={() => setDarkMode(!darkMode)}
@@ -159,16 +210,25 @@ export default function Home() {
             <span>{darkMode ? "Light →" : "Dark →"}</span>
           </button>
 
-          <button
-            onClick={handleLogout}
-            className={`w-full text-left px-3.5 py-2.5 rounded-lg text-sm font-medium transition ${
-              darkMode
-                ? "text-red-400/90 hover:bg-red-500/10"
-                : "text-red-700 hover:bg-red-500/10"
-            }`}
-          >
-            Log out
-          </button>
+          {user ? (
+            <button
+              onClick={handleLogout}
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-sm font-medium transition ${
+                darkMode
+                  ? "text-red-400/90 hover:bg-red-500/10"
+                  : "text-red-700 hover:bg-red-500/10"
+              }`}
+            >
+              Log out
+            </button>
+          ) : (
+            <button
+              onClick={() => setShowAuthModal(true)}
+              className="w-full text-center px-3.5 py-2.5 rounded-lg text-sm font-semibold transition bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716]"
+            >
+              Sign in / Join free
+            </button>
+          )}
         </div>
       </aside>
 
@@ -257,7 +317,7 @@ export default function Home() {
                 Plan a Trip
               </button>
               <button
-                onClick={() => setActiveTab("Connector")}
+                onClick={() => handleTabChange("Connector")}
                 className={`px-7 py-2.5 rounded-full text-sm font-semibold border transition ${
                   darkMode
                     ? "border-[#C9A24D]/45 text-[#F5F0E6] hover:bg-[#C9A24D]/10"
@@ -293,7 +353,7 @@ export default function Home() {
               </button>
 
               <button
-                onClick={() => setActiveTab("Connector")}
+                onClick={() => handleTabChange("Connector")}
                 className={`p-6 rounded-xl border transition text-left group ${
                   darkMode
                     ? "bg-[#181C1A]/90 border-[#C9A24D]/20 hover:border-[#C9A24D]/60"
@@ -327,24 +387,26 @@ export default function Home() {
                   03 · Field Story
                 </span>
                 <h2 className="font-[family-name:var(--font-playfair)] text-xl font-semibold mt-2 mb-2 group-hover:text-[#C9A24D] transition">
-                  48 Hours on a Konkan Train
+                  {featuredStory.title}
                 </h2>
                 <p
-                  className={`text-xs leading-relaxed ${
+                  className={`text-xs leading-relaxed line-clamp-2 ${
                     darkMode ? "text-[#F5F0E6]/65" : "text-[#18181B]/70"
                   }`}
                 >
-                  How three solo travelers met on a sleeper coach and rerouted to Hampi.
+                  {featuredStory.excerpt}
                 </p>
               </button>
             </div>
           </div>
-        ) : activeTab === "Connector" ? (
+        ) : activeTab === "Connector" && user ? (
           <ConnectorView darkMode={darkMode} user={user} />
         ) : activeTab === "Travel Planner" ? (
           <TravelPlannerView
             darkMode={darkMode}
             initialDestination={searchQuery}
+            isLoggedIn={Boolean(user)}
+            onRequireAuth={() => setShowAuthModal(true)}
           />
         ) : activeTab === "Offbeat Places" ? (
           <OffbeatPlacesView
@@ -353,29 +415,50 @@ export default function Home() {
               setSearchQuery(dest);
               setActiveTab("Travel Planner");
             }}
-            onOpenAddExperience={() => setActiveTab("Add Your Experience")}
+            onOpenAddExperience={() =>
+              requireAuth(() => setActiveTab("Add Your Experience"))
+            }
           />
         ) : activeTab === "Story of the Day" ? (
           <StoryOfTheDayView
             darkMode={darkMode}
             stories={stories}
-            onOpenAddExperience={() => setActiveTab("Add Your Experience")}
+            onOpenAddExperience={() =>
+              requireAuth(() => setActiveTab("Add Your Experience"))
+            }
+            isLoggedIn={Boolean(user)}
+            onRequireAuth={() => setShowAuthModal(true)}
           />
-        ) : activeTab === "Add Your Experience" ? (
+        ) : activeTab === "Add Your Experience" && user ? (
           <AddExperienceView
             darkMode={darkMode}
             onPublishStory={handlePublishStory}
             onGoToStories={() => setActiveTab("Story of the Day")}
           />
-        ) : (
+        ) : user ? (
           <SettingsView
             darkMode={darkMode}
             user={user}
             onToggleTheme={() => setDarkMode(!darkMode)}
             onLogout={handleLogout}
           />
-        )}
+        ) : null}
       </main>
+
+      {/* Soft-Gate Auth Modal */}
+      {showAuthModal && !user && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="relative w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-[#C9A24D]/30 shadow-2xl">
+            <button
+              onClick={() => setShowAuthModal(false)}
+              className="absolute right-3 top-3 z-20 rounded-full px-3 py-1 text-xs font-medium bg-black/60 text-[#F5F0E6] hover:bg-black transition"
+            >
+              ✕ Close
+            </button>
+            <AuthView darkMode={darkMode} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -73,10 +73,14 @@ export default function StoryOfTheDayView({
   darkMode,
   stories,
   onOpenAddExperience,
+  isLoggedIn = false,
+  onRequireAuth,
 }: {
   darkMode: boolean;
   stories: FieldStory[];
   onOpenAddExperience: () => void;
+  isLoggedIn?: boolean;
+  onRequireAuth?: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string>(stories[0]?.id || "");
   const [likedIds, setLikedIds] = useState<string[]>([]);
@@ -85,13 +89,29 @@ export default function StoryOfTheDayView({
   const activeStory =
     stories.find((s) => s.id === selectedId) || stories[0] || null;
 
+  const triggerAuth = () => {
+    if (onRequireAuth) {
+      onRequireAuth();
+    } else {
+      onOpenAddExperience();
+    }
+  };
+
   const toggleLike = (id: string) => {
+    if (!isLoggedIn) {
+      triggerAuth();
+      return;
+    }
     setLikedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
 
   const toggleSave = (id: string) => {
+    if (!isLoggedIn) {
+      triggerAuth();
+      return;
+    }
     setSavedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
@@ -101,9 +121,22 @@ export default function StoryOfTheDayView({
     ? "bg-[#181C1A]/90 border-[#C9A24D]/20"
     : "bg-[#FAF7F0] border-[#065F46]/15 shadow-sm";
 
+  const visibleParagraphs = activeStory
+    ? isLoggedIn
+      ? activeStory.content
+      : activeStory.content.slice(
+          0,
+          Math.max(1, Math.ceil(activeStory.content.length / 2))
+        )
+    : [];
+
+  const hasMoreContent =
+    Boolean(activeStory) &&
+    !isLoggedIn &&
+    activeStory!.content.length > visibleParagraphs.length;
+
   return (
     <div className="relative z-10 w-full max-w-5xl mx-auto text-left">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8 pb-5 border-b border-[#C9A24D]/20">
         <div>
           <span className="font-[family-name:var(--font-space-mono)] text-xs uppercase tracking-[0.25em] text-[#C9A24D]">
@@ -125,7 +158,6 @@ export default function StoryOfTheDayView({
         </button>
       </div>
 
-      {/* Featured Reader View */}
       {activeStory && (
         <article className={`p-7 sm:p-10 rounded-xl border mb-9 ${cardClass}`}>
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -149,12 +181,39 @@ export default function StoryOfTheDayView({
           </p>
 
           <div className="space-y-4 text-sm sm:text-base leading-relaxed opacity-90">
-            {activeStory.content.map((para, idx) => (
+            {visibleParagraphs.map((para, idx) => (
               <p key={idx}>{para}</p>
             ))}
+
+            {hasMoreContent && (
+              <div className="relative pt-2">
+                <p className="blur-[3px] select-none opacity-60 pointer-events-none">
+                  {activeStory.content[visibleParagraphs.length]}
+                </p>
+                <div
+                  className={`absolute inset-0 flex flex-col items-center justify-center rounded-xl border p-5 text-center ${
+                    darkMode
+                      ? "bg-[#141716]/90 border-[#C9A24D]/35"
+                      : "bg-[#FAF7F0]/95 border-[#065F46]/25"
+                  }`}
+                >
+                  <p className="font-[family-name:var(--font-playfair)] text-lg font-semibold mb-1">
+                    Read the rest of this dispatch
+                  </p>
+                  <p className="text-xs opacity-75 mb-4">
+                    Sign in free to unlock the full story, appreciate notes, and bookmark trails.
+                  </p>
+                  <button
+                    onClick={triggerAuth}
+                    className="px-5 py-2 rounded-full text-xs font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition"
+                  >
+                    Sign in to continue
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Story Actions */}
           <div className="flex flex-wrap items-center gap-3 mt-8 pt-5 border-t border-[#C9A24D]/15">
             <button
               onClick={() => toggleLike(activeStory.id)}
@@ -186,7 +245,6 @@ export default function StoryOfTheDayView({
         </article>
       )}
 
-      {/* More Field Stories */}
       <div>
         <h3 className="font-[family-name:var(--font-space-mono)] text-xs uppercase tracking-widest text-[#C9A24D] mb-4">
           More Field Stories ({stories.length})

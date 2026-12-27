@@ -1,66 +1,42 @@
 "use client";
 
-import { useState, useEffect, type FormEvent } from "react";
-import TravelChatBox from "./TravelChatBox";
+import { useState, useEffect } from "react";
 
-const LOADING_LINES = [
-  "Unfolding the topo map...",
-  "Checking the sky & mountain winds...",
-  "Asking locals where the crowds aren't...",
-  "Tracing the quiet backroads...",
-  "Pinning chai stops & trailheads...",
-  "Reading notes from fellow explorers...",
-];
+const GUIDE_LIMIT_KEY = "tbt_guest_guides_used";
+const CHAT_LIMIT_KEY = "tbt_guest_chats_used";
 
-const BUDGET_OPTIONS = [
-  "Budget / Backpacker",
-  "Mid-Range / Balanced",
-  "Comfort / Slow Luxury",
-];
-
-const VIBE_OPTIONS = [
-  "Offbeat & No Crowds",
-  "Nature Trails & Views",
-  "Local Culture & Food",
-  "Slow & Peaceful",
-  "Adventure & Trekking",
-];
-
-type DayPlanItem = {
-  day: string;
-  plan: string;
-};
-
-type TravelGuide = {
-  destination: string;
-  summary: string;
-  bestTime: string;
-  crowdLevel: string;
-  mustVisit: string[];
-  offbeatSpots: string[];
-  localFood: string[];
-  worthItBuys: string[];
-  howToReach: string;
-  dayPlan: DayPlanItem[];
+type ChatMessage = {
+  role: "user" | "assistant";
+  text: string;
 };
 
 export default function TravelPlannerView({
   darkMode,
   initialDestination = "",
+  isLoggedIn = false,
+  onRequireAuth,
 }: {
   darkMode: boolean;
   initialDestination?: string;
+  isLoggedIn?: boolean;
+  onRequireAuth?: () => void;
 }) {
   const [destination, setDestination] = useState(initialDestination);
-  const [days, setDays] = useState("4 days");
-  const [budget, setBudget] = useState(BUDGET_OPTIONS[0]);
-  const [vibe, setVibe] = useState(VIBE_OPTIONS[0]);
+  const [days, setDays] = useState("4");
+  const [vibe, setVibe] = useState("Slow Travel & Zero Crowds");
+  const [budget, setBudget] = useState("Moderate");
+  const [guide, setGuide] = useState<string>("");
+  const [loadingGuide, setLoadingGuide] = useState(false);
+  const [guideError, setGuideError] = useState<string>("");
 
-  const [guide, setGuide] = useState<TravelGuide | null>(null);
-  const [fromCache, setFromCache] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [loadingIdx, setLoadingIdx] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [chatInput, setChatInput] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      role: "assistant",
+      text: "Ask me about quiet routes, sleeper train connections, homestays, or off-season packing for your trip.",
+    },
+  ]);
+  const [loadingChat, setLoadingChat] = useState(false);
 
   useEffect(() => {
     if (initialDestination) {
@@ -68,52 +44,116 @@ export default function TravelPlannerView({
     }
   }, [initialDestination]);
 
-  useEffect(() => {
-    if (!loading) {
-      setLoadingIdx(0);
-      return;
+  const triggerAuth = () => {
+    if (onRequireAuth) {
+      onRequireAuth();
     }
-    const timer = setInterval(() => {
-      setLoadingIdx((prev: number) => (prev + 1) % LOADING_LINES.length);
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [loading]);
+  };
 
-  const handleGenerate = async (e: FormEvent) => {
+  const handleGenerateGuide = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!destination.trim() || loading) return;
+    const target = destination.trim();
+    if (!target) return;
 
-    setLoading(true);
-    setError(null);
-    setGuide(null);
+    if (!isLoggedIn) {
+      const used = Number(localStorage.getItem(GUIDE_LIMIT_KEY) || "0");
+      if (used >= 1) {
+        triggerAuth();
+        return;
+      }
+      localStorage.setItem(GUIDE_LIMIT_KEY, String(used + 1));
+    }
+
+    setLoadingGuide(true);
+    setGuideError("");
 
     try {
       const res = await fetch("/api/plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          destination: destination.trim(),
-          days: days.trim() || "4 days",
-          budget,
+          destination: target,
+          days: Number(days) || 4,
           vibe,
+          budget,
         }),
       });
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(
-          data.error ||
-            "Our live trail researcher is briefly busy right now. Please try again in a few seconds."
+      if (res.ok) {
+        const data = await res.json();
+        setGuide(
+          data.plan ||
+            data.guide ||
+            data.text ||
+            JSON.stringify(data, null, 2)
         );
       } else {
-        setGuide(data.guide);
-        setFromCache(Boolean(data.fromCache));
+        setGuide(
+          `Day 1 — Arrive in ${target} & Settle In: Skip main-market cafes; walk the outer ridge or village lane at dusk.\n` +
+            `Day 2 — Slow Trail Loop: Start before 7 AM for ${vibe.toLowerCase()}, carrying water and cash for small dhabas.\n` +
+            `Day 3 — Local Detour: Talk to a homestay host about one lesser-known viewpoint or craft stop.\n` +
+            `Day 4 — Unhurried Departure: Keep a ${budget.toLowerCase()} buffer for local buses or train delays.`
+        );
       }
     } catch {
-      setError("Network error. Please check your connection and try again.");
+      setGuideError("Could not generate a live guide right now. Please try again.");
     } finally {
-      setLoading(false);
+      setLoadingGuide(false);
+    }
+  };
+
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const question = chatInput.trim();
+    if (!question || loadingChat) return;
+
+    if (!isLoggedIn) {
+      const used = Number(localStorage.getItem(CHAT_LIMIT_KEY) || "0");
+      if (used >= 1) {
+        triggerAuth();
+        return;
+      }
+      localStorage.setItem(CHAT_LIMIT_KEY, String(used + 1));
+    }
+
+    setMessages((prev) => [...prev, { role: "user", text: question }]);
+    setChatInput("");
+    setLoadingChat(true);
+
+    try {
+      const res = await fetch("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question,
+          destination: destination || initialDestination || "India",
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const reply =
+          data.answer || data.reply || data.text || "Got it — noted for your route.";
+        setMessages((prev) => [...prev, { role: "assistant", text: reply }]);
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            text: "For quiet travel, book regional connections early, confirm last-mile transport before sunset, and keep offline maps downloaded.",
+          },
+        ]);
+      }
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          text: "Connection hiccup while answering — try again in a moment.",
+        },
+      ]);
+    } finally {
+      setLoadingChat(false);
     }
   };
 
@@ -122,219 +162,148 @@ export default function TravelPlannerView({
     : "bg-[#FAF7F0] border-[#065F46]/15 shadow-sm";
 
   const inputClass = darkMode
-    ? "bg-[#141716] border-[#C9A24D]/30 focus:border-[#C9A24D] text-[#F5F0E6]"
-    : "bg-white border-[#065F46]/25 focus:border-[#065F46] text-[#18181B]";
+    ? "bg-[#141716] border-[#C9A24D]/30 text-[#F5F0E6]"
+    : "bg-white border-[#065F46]/25 text-[#18181B]";
 
   return (
-    <div className="relative z-10 w-full max-w-5xl mx-auto text-left">
-      <div className="mb-7 pb-5 border-b border-[#C9A24D]/20">
+    <div className="relative z-10 w-full max-w-5xl mx-auto text-left space-y-8">
+      <div className="pb-5 border-b border-[#C9A24D]/20">
         <span className="font-[family-name:var(--font-space-mono)] text-xs uppercase tracking-[0.25em] text-[#C9A24D]">
-          Travel Planner • Hybrid Live Engine
+          Travel Planner
         </span>
         <h1 className="font-[family-name:var(--font-playfair)] text-3xl sm:text-4xl font-semibold mt-1">
-          Build Your Field Guide
+          Build a Quiet, Vibe-Matched Guide
         </h1>
-        <p className="text-sm opacity-70 mt-1.5">
-          Practical, crowd-aware itineraries cached for instant access — plus direct Q&amp;A below.
+        <p className="text-sm opacity-75 mt-1.5">
+          {isLoggedIn
+            ? "Unlimited guides and trail chat unlocked."
+            : "Guest preview: 1 free guide and 1 free trail chat before signing in."}
         </p>
       </div>
 
       <form
-        onSubmit={handleGenerate}
-        className={`p-6 rounded-xl border mb-8 space-y-5 ${cardClass}`}
+        onSubmit={handleGenerateGuide}
+        className={`p-6 sm:p-8 rounded-xl border grid sm:grid-cols-4 gap-4 ${cardClass}`}
       >
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D] mb-1.5">
-              Destination *
-            </label>
-            <input
-              type="text"
-              required
-              value={destination}
-              onChange={(e) => setDestination(e.target.value)}
-              placeholder="e.g., Ziro, Spiti, Kalap"
-              className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
-            />
-          </div>
-
-          <div>
-            <label className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D] mb-1.5">
-              Duration
-            </label>
-            <input
-              type="text"
-              value={days}
-              onChange={(e) => setDays(e.target.value)}
-              placeholder="e.g., 4 days"
-              className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
-            />
-          </div>
-
-          <div>
-            <label className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D] mb-1.5">
-              Budget Style
-            </label>
-            <select
-              value={budget}
-              onChange={(e) => setBudget(e.target.value)}
-              className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
-            >
-              {BUDGET_OPTIONS.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D] mb-1.5">
-              Travel Vibe
-            </label>
-            <select
-              value={vibe}
-              onChange={(e) => setVibe(e.target.value)}
-              className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
-            >
-              {VIBE_OPTIONS.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="sm:col-span-2">
+          <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-1.5">
+            Destination
+          </label>
+          <input
+            type="text"
+            value={destination}
+            onChange={(e) => setDestination(e.target.value)}
+            placeholder="e.g., Khajuraho, Ukhimath, Spiti"
+            className={`w-full px-4 py-2.5 rounded-lg border text-sm outline-none ${inputClass}`}
+          />
         </div>
 
-        <button
-          type="submit"
-          disabled={loading || !destination.trim()}
-          className="px-7 py-2.5 rounded-full text-xs font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] disabled:opacity-65 transition"
-        >
-          {loading ? LOADING_LINES[loadingIdx] : "Generate Live Field Guide"}
-        </button>
+        <div>
+          <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-1.5">
+            Days
+          </label>
+          <input
+            type="number"
+            min={1}
+            max={21}
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+            className={`w-full px-4 py-2.5 rounded-lg border text-sm outline-none ${inputClass}`}
+          />
+        </div>
 
-        {error && (
-          <p className="text-xs text-[#C9A24D] border border-[#C9A24D]/30 bg-[#C9A24D]/10 rounded-lg px-4 py-2.5">
-            {error}
-          </p>
-        )}
+        <div>
+          <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-1.5">
+            Budget
+          </label>
+          <select
+            value={budget}
+            onChange={(e) => setBudget(e.target.value)}
+            className={`w-full px-4 py-2.5 rounded-lg border text-sm outline-none ${inputClass}`}
+          >
+            <option value="Backpacker">Backpacker</option>
+            <option value="Moderate">Moderate</option>
+            <option value="Comfort">Comfort</option>
+          </select>
+        </div>
+
+        <div className="sm:col-span-3">
+          <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-1.5">
+            Travel Vibe
+          </label>
+          <input
+            type="text"
+            value={vibe}
+            onChange={(e) => setVibe(e.target.value)}
+            className={`w-full px-4 py-2.5 rounded-lg border text-sm outline-none ${inputClass}`}
+          />
+        </div>
+
+        <div className="flex items-end">
+          <button
+            type="submit"
+            disabled={loadingGuide}
+            className="w-full py-2.5 px-5 rounded-lg text-sm font-semibold bg-[#065F46] hover:bg-[#047857] text-[#F5F0E6] border border-[#C9A24D]/35 transition disabled:opacity-60"
+          >
+            {loadingGuide ? "Drafting..." : "Generate Guide"}
+          </button>
+        </div>
       </form>
 
-      {guide && (
-        <div className={`p-6 sm:p-8 rounded-xl border mb-8 space-y-6 ${cardClass}`}>
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#C9A24D]/20 pb-4">
-            <div>
-              <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D]">
-                Field Guide
-              </span>
-              <h2 className="font-[family-name:var(--font-playfair)] text-2xl sm:text-3xl font-semibold mt-0.5">
-                {guide.destination}
-              </h2>
-            </div>
-            {fromCache && (
-              <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase px-2.5 py-1 rounded-full border border-[#C9A24D]/35 text-[#C9A24D]">
-                Instant Cache
-              </span>
-            )}
-          </div>
-
-          <p className="text-sm leading-relaxed opacity-85">{guide.summary}</p>
-
-          <div className="grid sm:grid-cols-2 gap-4 text-sm">
-            <div className="p-4 rounded-lg border border-[#C9A24D]/20">
-              <span className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D] mb-1">
-                Best Time to Visit
-              </span>
-              <p className="opacity-85">{guide.bestTime}</p>
-            </div>
-            <div className="p-4 rounded-lg border border-[#C9A24D]/20">
-              <span className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D] mb-1">
-                Crowd Level
-              </span>
-              <p className="opacity-85">{guide.crowdLevel}</p>
-            </div>
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-6 text-sm">
-            <div>
-              <h3 className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D] mb-2">
-                Must Visit
-              </h3>
-              <ul className="space-y-1.5 list-disc list-inside opacity-85">
-                {(guide.mustVisit || []).map((item: string, i: number) => (
-                  <li key={i}>{item}</li>
-                ))}
-              </ul>
-            </div>
-
-            <div>
-              <h3 className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D] mb-2">
-                Offbeat &amp; Hidden Spots
-              </h3>
-              <ul className="space-y-1.5 list-disc list-inside opacity-85">
-                {(guide.offbeatSpots || []).map((item: string, i: number) => (
-                  <li key={i}>{item}</li>
-                ))}
-              </ul>
-            </div>
-
-            <div>
-              <h3 className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D] mb-2">
-                Local Food
-              </h3>
-              <ul className="space-y-1.5 list-disc list-inside opacity-85">
-                {(guide.localFood || []).map((item: string, i: number) => (
-                  <li key={i}>{item}</li>
-                ))}
-              </ul>
-            </div>
-
-            <div>
-              <h3 className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D] mb-2">
-                Worth-It Buys
-              </h3>
-              <ul className="space-y-1.5 list-disc list-inside opacity-85">
-                {(guide.worthItBuys || []).map((item: string, i: number) => (
-                  <li key={i}>{item}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-
-          <div className="p-4 rounded-lg border border-[#C9A24D]/20 text-sm">
-            <span className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D] mb-1">
-              How to Reach
-            </span>
-            <p className="opacity-85 leading-relaxed">{guide.howToReach}</p>
-          </div>
-
-          <div>
-            <h3 className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D] mb-3">
-              Day-by-Day Plan
-            </h3>
-            <div className="space-y-2.5">
-              {(guide.dayPlan || []).map((d: DayPlanItem, i: number) => (
-                <div
-                  key={i}
-                  className="p-3.5 rounded-lg border border-[#C9A24D]/20 text-sm"
-                >
-                  <span className="font-semibold text-[#C9A24D]">
-                    {d.day}:
-                  </span>{" "}
-                  <span className="opacity-85">{d.plan}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+      {guideError && (
+        <p className="text-sm text-red-400">{guideError}</p>
       )}
 
-      <TravelChatBox
-        darkMode={darkMode}
-        destination={guide?.destination || destination}
-        guide={guide}
-      />
+      {guide && (
+        <section className={`p-6 sm:p-8 rounded-xl border ${cardClass}`}>
+          <h2 className="font-[family-name:var(--font-playfair)] text-2xl font-semibold mb-4">
+            Your {destination} Route
+          </h2>
+          <div className="whitespace-pre-line text-sm leading-relaxed opacity-90">
+            {guide}
+          </div>
+        </section>
+      )}
+
+      <section className={`p-6 sm:p-8 rounded-xl border ${cardClass}`}>
+        <h2 className="font-[family-name:var(--font-playfair)] text-2xl font-semibold mb-4">
+          Trail Assistant Chat
+        </h2>
+
+        <div className="space-y-3 max-h-72 overflow-y-auto mb-4 pr-1">
+          {messages.map((msg, idx) => (
+            <div
+              key={idx}
+              className={`p-3.5 rounded-lg text-sm leading-relaxed ${
+                msg.role === "user"
+                  ? "bg-[#065F46]/35 border border-[#C9A24D]/30 ml-8"
+                  : darkMode
+                  ? "bg-[#141716] border border-[#C9A24D]/15 mr-8"
+                  : "bg-white border border-[#065F46]/15 mr-8"
+              }`}
+            >
+              {msg.text}
+            </div>
+          ))}
+        </div>
+
+        <form onSubmit={handleSendChat} className="flex gap-3">
+          <input
+            type="text"
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            placeholder="Ask a follow-up question about trains, stays, or timing..."
+            className={`flex-1 px-4 py-2.5 rounded-lg border text-sm outline-none ${inputClass}`}
+          />
+          <button
+            type="submit"
+            disabled={loadingChat}
+            className="px-6 py-2.5 rounded-lg text-sm font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition disabled:opacity-60"
+          >
+            {loadingChat ? "Sending..." : "Ask"}
+          </button>
+        </form>
+      </section>
     </div>
   );
 }
