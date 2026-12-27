@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import TravelChatBox from "./TravelChatBox";
 
 const LOADING_LINES = [
@@ -46,10 +46,12 @@ type TravelGuide = {
 
 export default function TravelPlannerView({
   darkMode,
+  initialDestination = "",
 }: {
   darkMode: boolean;
+  initialDestination?: string;
 }) {
-  const [destination, setDestination] = useState("");
+  const [destination, setDestination] = useState(initialDestination);
   const [days, setDays] = useState("4 days");
   const [budget, setBudget] = useState(BUDGET_OPTIONS[0]);
   const [vibe, setVibe] = useState(VIBE_OPTIONS[0]);
@@ -61,17 +63,23 @@ export default function TravelPlannerView({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initialDestination) {
+      setDestination(initialDestination);
+    }
+  }, [initialDestination]);
+
+  useEffect(() => {
     if (!loading) {
       setLoadingIdx(0);
       return;
     }
     const timer = setInterval(() => {
-      setLoadingIdx((prev) => (prev + 1) % LOADING_LINES.length);
+      setLoadingIdx((prev: number) => (prev + 1) % LOADING_LINES.length);
     }, 2000);
     return () => clearInterval(timer);
   }, [loading]);
 
-  const handleGenerate = async (e: React.FormEvent) => {
+  const handleGenerate = async (e: FormEvent) => {
     e.preventDefault();
     if (!destination.trim() || loading) return;
 
@@ -119,7 +127,6 @@ export default function TravelPlannerView({
 
   return (
     <div className="relative z-10 w-full max-w-5xl mx-auto text-left">
-      {/* Header */}
       <div className="mb-7 pb-5 border-b border-[#C9A24D]/20">
         <span className="font-[family-name:var(--font-space-mono)] text-xs uppercase tracking-[0.25em] text-[#C9A24D]">
           Travel Planner • Hybrid Live Engine
@@ -132,7 +139,6 @@ export default function TravelPlannerView({
         </p>
       </div>
 
-      {/* Field Guide Form */}
       <form
         onSubmit={handleGenerate}
         className={`p-6 rounded-xl border mb-8 space-y-5 ${cardClass}`}
@@ -215,7 +221,6 @@ export default function TravelPlannerView({
         )}
       </form>
 
-      {/* Generated Field Guide */}
       {guide && (
         <div className={`p-6 sm:p-8 rounded-xl border mb-8 space-y-6 ${cardClass}`}>
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#C9A24D]/20 pb-4">
@@ -257,7 +262,7 @@ export default function TravelPlannerView({
                 Must Visit
               </h3>
               <ul className="space-y-1.5 list-disc list-inside opacity-85">
-                {(guide.mustVisit || []).map((item, i) => (
+                {(guide.mustVisit || []).map((item: string, i: number) => (
                   <li key={i}>{item}</li>
                 ))}
               </ul>
@@ -268,7 +273,7 @@ export default function TravelPlannerView({
                 Offbeat &amp; Hidden Spots
               </h3>
               <ul className="space-y-1.5 list-disc list-inside opacity-85">
-                {(guide.offbeatSpots || []).map((item, i) => (
+                {(guide.offbeatSpots || []).map((item: string, i: number) => (
                   <li key={i}>{item}</li>
                 ))}
               </ul>
@@ -279,7 +284,7 @@ export default function TravelPlannerView({
                 Local Food
               </h3>
               <ul className="space-y-1.5 list-disc list-inside opacity-85">
-                {(guide.localFood || []).map((item, i) => (
+                {(guide.localFood || []).map((item: string, i: number) => (
                   <li key={i}>{item}</li>
                 ))}
               </ul>
@@ -290,7 +295,7 @@ export default function TravelPlannerView({
                 Worth-It Buys
               </h3>
               <ul className="space-y-1.5 list-disc list-inside opacity-85">
-                {(guide.worthItBuys || []).map((item, i) => (
+                {(guide.worthItBuys || []).map((item: string, i: number) => (
                   <li key={i}>{item}</li>
                 ))}
               </ul>
@@ -309,7 +314,7 @@ export default function TravelPlannerView({
               Day-by-Day Plan
             </h3>
             <div className="space-y-2.5">
-              {(guide.dayPlan || []).map((d, i) => (
+              {(guide.dayPlan || []).map((d: DayPlanItem, i: number) => (
                 <div
                   key={i}
                   className="p-3.5 rounded-lg border border-[#C9A24D]/20 text-sm"
@@ -325,7 +330,6 @@ export default function TravelPlannerView({
         </div>
       )}
 
-      {/* Direct Typed Travel Q&A */}
       <TravelChatBox
         darkMode={darkMode}
         destination={guide?.destination || destination}
