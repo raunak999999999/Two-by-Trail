@@ -18,6 +18,12 @@ type ChatMessage = {
   text: string;
 };
 
+type WeatherData = {
+  tempC: number;
+  windKmh: number;
+  summary: string;
+};
+
 type GuideData = {
   destination?: string;
   summary?: string;
@@ -50,6 +56,7 @@ export default function TravelPlannerView({
   const [vibe, setVibe] = useState("Slow Travel & Zero Crowds");
   const [budget, setBudget] = useState("Moderate");
   const [guide, setGuide] = useState<GuideData | string | null>(null);
+  const [weather, setWeather] = useState<WeatherData | null>(null);
   const [fromCache, setFromCache] = useState(false);
   const [loadingGuide, setLoadingGuide] = useState(false);
   const [guideError, setGuideError] = useState<string>("");
@@ -106,6 +113,7 @@ export default function TravelPlannerView({
 
     setLoadingGuide(true);
     setGuide(null);
+    setWeather(null);
     setGuideError("");
     setPolishError("");
     setFromCache(false);
@@ -125,6 +133,7 @@ export default function TravelPlannerView({
       if (res.ok) {
         const data = await res.json();
         setFromCache(Boolean(data.fromCache));
+        setWeather(data.weather || null);
         if (data.guide && typeof data.guide === "object") {
           setGuide(data.guide as GuideData);
         } else {
@@ -408,7 +417,20 @@ export default function TravelPlannerView({
             </div>
           ) : (
             <div className="space-y-6 text-sm leading-relaxed">
-              {guide.summary && <p className="opacity-90 text-base">{guide.summary}</p>}
+              {guide.summary && (
+                <p className="opacity-90 text-base">{guide.summary}</p>
+              )}
+
+              {weather && (
+                <div className="inline-flex flex-wrap items-center gap-3 px-4 py-2 rounded-lg border border-[#C9A24D]/25 bg-[#C9A24D]/10 text-xs">
+                  <span className="font-[family-name:var(--font-space-mono)] uppercase tracking-wider text-[#C9A24D]">
+                    Live Weather
+                  </span>
+                  <span className="font-semibold">{weather.tempC}°C</span>
+                  <span className="opacity-80">{weather.summary}</span>
+                  <span className="opacity-65">Wind {weather.windKmh} km/h</span>
+                </div>
+              )}
 
               <div className="grid sm:grid-cols-2 gap-4">
                 {guide.bestTime && (

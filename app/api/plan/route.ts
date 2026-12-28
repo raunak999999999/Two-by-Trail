@@ -13,6 +13,12 @@ type DayPlanItem = {
   plan: string;
 };
 
+type WeatherInfo = {
+  tempC: number;
+  windKmh: number;
+  summary: string;
+};
+
 type GuidePayload = {
   destination: string;
   summary: string;
@@ -71,6 +77,53 @@ function buildDayPlan(
   }
 
   return plans;
+}
+
+async function fetchLiveWeather(cleanDest: string): Promise<WeatherInfo | null> {
+  try {
+    const geoRes = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+        cleanDest
+      )}&count=1&language=en&format=json`
+    );
+    if (!geoRes.ok) return null;
+    const geoData = await geoRes.json();
+    const place = geoData?.results?.[0];
+    if (!place) return null;
+
+    const wxRes = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,wind_speed_10m,weather_code&timezone=auto`
+    );
+    if (!wxRes.ok) return null;
+    const wxData = await wxRes.json();
+    const cur = wxData?.current;
+    if (!cur) return null;
+
+    const codeMap: Record<number, string> = {
+      0: "Clear sky",
+      1: "Mainly clear",
+      2: "Partly cloudy",
+      3: "Overcast",
+      45: "Foggy",
+      48: "Rime fog",
+      51: "Light drizzle",
+      61: "Light rain",
+      63: "Moderate rain",
+      65: "Heavy rain",
+      71: "Light snow",
+      73: "Moderate snow",
+      80: "Rain showers",
+      95: "Thunderstorm",
+    };
+
+    return {
+      tempC: Math.round(cur.temperature_2m),
+      windKmh: Math.round(cur.wind_speed_10m),
+      summary: codeMap[cur.weather_code] || "Current conditions",
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function fetchPublicSummary(cleanDest: string): Promise<{
@@ -147,18 +200,23 @@ export async function POST(req: Request) {
       budgetLabel
     )}|${norm(vibeLabel)}`;
 
-    // 1. Check cached_guides first
-    const cacheRes = await supabase
-      .from("cached_guides")
-      .select("*")
-      .eq("cache_key", cacheKey)
-      .maybeSingle();
+    // Fetch live weather in parallel with cache lookup
+    const [cacheRes, weather] = await Promise.all([
+      supabase
+        .from("cached_guides")
+        .select("*")
+        .eq("cache_key", cacheKey)
+        .maybeSingle(),
+      fetchLiveWeather(cleanDest),
+    ]);
 
     if (cacheRes.data?.guide) {
       return NextResponse.json({
         guide: cacheRes.data.guide,
         sources: cacheRes.data.sources || [],
+        weather,
         fromCache: true,
+        cacheKey,
       });
     }
 
@@ -279,6 +337,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       guide,
       sources,
+      weather,
       fromCache: false,
       cacheKey,
     });
