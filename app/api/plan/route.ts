@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { createClient } from "@supabase/supabase-js";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+const supabaseKey =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+
+const supabase = createClient(supabaseUrl, supabaseKey);
 
 type DayPlanItem = {
   day: string;
@@ -30,12 +32,14 @@ const norm = (value: string) =>
 
 async function generateWithOpenRouter(prompt: string): Promise<string | null> {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) {
+    console.warn("OPENROUTER_API_KEY is missing.");
+    return null;
+  }
 
   try {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
-      signal: AbortSignal.timeout(15000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
@@ -57,21 +61,25 @@ async function generateWithOpenRouter(prompt: string): Promise<string | null> {
     });
 
     if (!res.ok) {
-      console.warn("OpenRouter failed with status:", res.status);
+      const errText = await res.text().catch(() => "");
+      console.warn("OpenRouter failed:", res.status, errText.slice(0, 300));
       return null;
     }
 
     const data = await res.json();
     return data?.choices?.[0]?.message?.content || null;
   } catch (err) {
-    console.warn("OpenRouter timed out or errored, falling back to Gemini:", err);
+    console.warn("OpenRouter errored:", err);
     return null;
   }
 }
 
 async function generateWithGemini(prompt: string): Promise<string | null> {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) {
+    console.warn("GEMINI_API_KEY is missing.");
+    return null;
+  }
 
   const ai = new GoogleGenAI({ apiKey });
   const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
@@ -84,8 +92,8 @@ async function generateWithGemini(prompt: string): Promise<string | null> {
         config: { responseMimeType: "application/json" },
       });
       if (response.text) return response.text;
-    } catch {
-      console.warn(`Gemini model ${model} failed, trying next fallback...`);
+    } catch (err) {
+      console.warn(`Gemini model ${model} failed:`, err);
     }
   }
   return null;
@@ -169,21 +177,22 @@ function normalizeDayPlan(
 }
 
 async function runGuideGeneration(prompt: string): Promise<any> {
-  let rawText = await generateWithOpenRouter(prompt);
+  // Gemini first for faster structured JSON; OpenRouter as fallback (no 15s cap)
+  let rawText = await generateWithGemini(prompt);
   if (rawText) {
     try {
       return parseGuideJson(rawText);
-    } catch {
-      console.warn("OpenRouter returned invalid JSON, falling back to Gemini...");
+    } catch (err) {
+      console.warn("Gemini returned invalid JSON, falling back to OpenRouter:", err);
     }
   }
 
-  rawText = await generateWithGemini(prompt);
+  rawText = await generateWithOpenRouter(prompt);
   if (rawText) {
     try {
       return parseGuideJson(rawText);
-    } catch {
-      console.warn("Gemini returned invalid JSON.");
+    } catch (err) {
+      console.warn("OpenRouter returned invalid JSON:", err);
     }
   }
 
@@ -242,12 +251,12 @@ export async function POST(req: Request) {
       }
     }
 
-    // 2. Single-pass generation: OpenRouter (15s cap) -> Gemini fallback
+    // 2. Generate guide
     const guide = await runGuideGeneration(
       buildPrompt(cleanDest, dayCount, budgetLabel, vibeLabel)
     );
 
-    // 3. Fallback to older cached guide if both providers are unavailable
+    // 3. Fallback to stale cached guide if providers are unavailable
     if (!guide) {
       if (cacheRes.data) {
         const staleGuide = normalizeDayPlan(
