@@ -19,7 +19,7 @@ export const INITIAL_STORIES: FieldStory[] = [
   {
     id: "konkan-train",
     title: "48 Hours on a Konkan Train",
-    author: "Arjun Verma",
+    author: "Two by Trail",
     location: "Ratnagiri → Gokarna → Hampi",
     date: "Featured Today",
     readTime: "4 min read",
@@ -36,7 +36,7 @@ export const INITIAL_STORIES: FieldStory[] = [
   {
     id: "kalap-winter",
     title: "The Night the Power Went Out in Kalap",
-    author: "Neha Kulkarni",
+    author: "Two by Trail",
     location: "Kalap, Uttarakhand",
     date: "2 days ago",
     readTime: "3 min read",
@@ -53,7 +53,7 @@ export const INITIAL_STORIES: FieldStory[] = [
   {
     id: "ziro-mist",
     title: "Cycling Through Dawn Mist in Ziro",
-    author: "Rohan Das",
+    author: "Two by Trail",
     location: "Hong Village, Arunachal Pradesh",
     date: "5 days ago",
     readTime: "3 min read",
