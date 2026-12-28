@@ -2,12 +2,83 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { createClient } from "@supabase/supabase-js";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
+
+async function generateWithOpenRouter(prompt: string): Promise<string | null> {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) return null;
+
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "HTTP-Referer": "https://two-by-trail.vercel.app",
+      "X-Title": "Two by Trail",
+    },
+    body: JSON.stringify({
+      model: "openrouter/free",
+      messages: [
+        {
+          role: "system",
+          content:
+            "You are a grounded, practical travel researcher. Return ONLY a valid raw JSON object—no markdown fences, no extra commentary.",
+        },
+        { role: "user", content: prompt },
+      ],
+      temperature: 0.4,
+    }),
+  });
+
+  if (!res.ok) {
+    console.warn("OpenRouter failed with status:", res.status);
+    return null;
+  }
+
+  const data = await res.json();
+  return data?.choices?.[0]?.message?.content || null;
+}
+
+async function generateWithGemini(prompt: string): Promise<string | null> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+
+  const ai = new GoogleGenAI({ apiKey });
+  const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+
+  for (const model of modelsToTry) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: { responseMimeType: "application/json" },
+      });
+      if (response.text) return response.text;
+    } catch (err) {
+      console.warn(`Gemini model ${model} failed, trying next fallback...`);
+    }
+  }
+  return null;
+}
+
+function parseGuideJson(raw: string) {
+  const cleaned = raw
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```$/i, "")
+    .trim();
+
+  // Extract outermost JSON object in case a free model adds a brief intro/outro
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end === -1) {
+    throw new Error("No JSON object found in model response");
+  }
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
 
 export async function POST(req: Request) {
   try {
@@ -49,7 +120,7 @@ export async function POST(req: Request) {
       }
     }
 
-    // 2. Generate structured guide with model fallback
+    // 2. Build prompt
     const prompt = `You are a grounded, practical travel researcher for "Two by Trail".
 Create an accurate, practical travel guide for:
 - Destination: ${cleanDest}
@@ -74,29 +145,27 @@ Return ONLY a valid JSON object with this exact structure:
   ]
 }`;
 
-    const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
-    let rawText = "";
-    let lastError: unknown = null;
+    // 3. Try OpenRouter first, then fall back to Gemini
+    let rawText = await generateWithOpenRouter(prompt);
+    let guide = null;
 
-    for (const model of modelsToTry) {
+    if (rawText) {
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: { responseMimeType: "application/json" },
-        });
-        if (response.text) {
-          rawText = response.text;
-          break;
-        }
+        guide = parseGuideJson(rawText);
       } catch (err) {
-        lastError = err;
-        console.warn(`Model ${model} failed, trying next fallback...`);
+        console.warn("OpenRouter returned invalid JSON, falling back to Gemini...");
       }
     }
 
-    // 3. Fallback to older cached guide if Gemini is overloaded
-    if (!rawText) {
+    if (!guide) {
+      rawText = await generateWithGemini(prompt);
+      if (rawText) {
+        guide = parseGuideJson(rawText);
+      }
+    }
+
+    // 4. Fallback to older cached guide if both providers are unavailable
+    if (!guide) {
       if (cacheRes.data) {
         return NextResponse.json({
           guide: cacheRes.data.guide,
@@ -106,7 +175,6 @@ Return ONLY a valid JSON object with this exact structure:
           fromCache: true,
         });
       }
-      console.error("All Gemini models failed:", lastError);
       return NextResponse.json(
         {
           error:
@@ -115,14 +183,6 @@ Return ONLY a valid JSON object with this exact structure:
         { status: 503 }
       );
     }
-
-    const cleaned = rawText
-      .replace(/^```json\s*/i, "")
-      .replace(/^```\s*/i, "")
-      .replace(/```$/i, "")
-      .trim();
-
-    const guide = JSON.parse(cleaned);
 
     await supabase.from("cached_guides").upsert({
       cache_key: cacheKey,
