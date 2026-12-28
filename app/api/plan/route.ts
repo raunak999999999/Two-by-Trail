@@ -29,35 +29,41 @@ async function generateWithOpenRouter(prompt: string): Promise<string | null> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return null;
 
-  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      "HTTP-Referer": "https://two-by-trail.vercel.app",
-      "X-Title": "Two by Trail",
-    },
-    body: JSON.stringify({
-      model: "openrouter/free",
-      messages: [
-        {
-          role: "system",
-          content:
-            "You are a grounded, practical travel researcher. Return ONLY a valid raw JSON object—no markdown fences, no extra commentary.",
-        },
-        { role: "user", content: prompt },
-      ],
-      temperature: 0.4,
-    }),
-  });
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://two-by-trail.vercel.app",
+        "X-Title": "Two by Trail",
+      },
+      body: JSON.stringify({
+        model: "openrouter/free",
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a grounded, practical travel researcher. Return ONLY a valid raw JSON object—no markdown fences, no extra commentary.",
+          },
+          { role: "user", content: prompt },
+        ],
+        temperature: 0.4,
+      }),
+    });
 
-  if (!res.ok) {
-    console.warn("OpenRouter failed with status:", res.status);
+    if (!res.ok) {
+      console.warn("OpenRouter failed with status:", res.status);
+      return null;
+    }
+
+    const data = await res.json();
+    return data?.choices?.[0]?.message?.content || null;
+  } catch (err) {
+    console.warn("OpenRouter timed out or errored, falling back to Gemini:", err);
     return null;
   }
-
-  const data = await res.json();
-  return data?.choices?.[0]?.message?.content || null;
 }
 
 async function generateWithGemini(prompt: string): Promise<string | null> {
@@ -101,19 +107,14 @@ function buildPrompt(
   cleanDest: string,
   dayCount: number,
   budgetLabel: string,
-  vibeLabel: string,
-  strictRetry = false
+  vibeLabel: string
 ): string {
-  const retryNote = strictRetry
-    ? `\nCRITICAL: Your previous response did not have exactly ${dayCount} entries in "dayPlan". Output EVERY day from "Day 1" through "Day ${dayCount}".`
-    : "";
-
   return `You are a grounded, practical travel researcher for "Two by Trail".
 Create an accurate, practical travel guide for:
 - Destination: ${cleanDest}
 - Duration: EXACTLY ${dayCount} ${dayCount === 1 ? "day" : "days"} (do NOT shorten or lengthen this)
 - Budget Style: ${budgetLabel}
-- Vibe: ${vibeLabel}${retryNote}
+- Vibe: ${vibeLabel}
 
 Return ONLY a valid JSON object with this exact structure:
 {
@@ -234,22 +235,10 @@ export async function POST(req: Request) {
       }
     }
 
-    // 2. Try OpenRouter first, then Gemini; retry once if dayPlan count mismatches
-    let guide = await runGuideGeneration(
-      buildPrompt(cleanDest, dayCount, budgetLabel, vibeLabel, false)
+    // 2. Single-pass generation: OpenRouter (15s cap) -> Gemini fallback
+    const guide = await runGuideGeneration(
+      buildPrompt(cleanDest, dayCount, budgetLabel, vibeLabel)
     );
-
-    if (
-      guide &&
-      (!Array.isArray(guide.dayPlan) || guide.dayPlan.length !== dayCount)
-    ) {
-      const retryGuide = await runGuideGeneration(
-        buildPrompt(cleanDest, dayCount, budgetLabel, vibeLabel, true)
-      );
-      if (retryGuide) {
-        guide = retryGuide;
-      }
-    }
 
     // 3. Fallback to older cached guide if both providers are unavailable
     if (!guide) {

@@ -5,6 +5,14 @@ import { useState, useEffect } from "react";
 const GUIDE_LIMIT_KEY = "tbt_guest_guides_used";
 const CHAT_LIMIT_KEY = "tbt_guest_chats_used";
 
+const LOADING_STEPS = [
+  "Mapping quiet routes & hidden detours...",
+  "Checking local train & bus connections...",
+  "Spotting offbeat stays & slow dhabas...",
+  "Matching the pace to your travel vibe...",
+  "Packing your day-by-day field guide...",
+];
+
 type ChatMessage = {
   role: "user" | "assistant";
   text: string;
@@ -42,6 +50,7 @@ export default function TravelPlannerView({
   const [fromCache, setFromCache] = useState(false);
   const [loadingGuide, setLoadingGuide] = useState(false);
   const [guideError, setGuideError] = useState<string>("");
+  const [loadingStep, setLoadingStep] = useState(0);
 
   const [chatInput, setChatInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -57,6 +66,17 @@ export default function TravelPlannerView({
       setDestination(initialDestination);
     }
   }, [initialDestination]);
+
+  useEffect(() => {
+    if (!loadingGuide) {
+      setLoadingStep(0);
+      return;
+    }
+    const interval = setInterval(() => {
+      setLoadingStep((prev) => (prev + 1) % LOADING_STEPS.length);
+    }, 2400);
+    return () => clearInterval(interval);
+  }, [loadingGuide]);
 
   const triggerAuth = () => {
     if (onRequireAuth) {
@@ -268,10 +288,27 @@ export default function TravelPlannerView({
             disabled={loadingGuide}
             className="w-full py-2.5 px-5 rounded-lg text-sm font-semibold bg-[#065F46] hover:bg-[#047857] text-[#F5F0E6] border border-[#C9A24D]/35 transition disabled:opacity-60"
           >
-            {loadingGuide ? "Drafting..." : "Generate Guide"}
+            {loadingGuide ? "Building Guide..." : "Generate Guide"}
           </button>
         </div>
       </form>
+
+      {loadingGuide && (
+        <div
+          className={`p-5 rounded-xl border flex items-center gap-4 ${cardClass}`}
+        >
+          <div className="w-5 h-5 rounded-full border-2 border-[#C9A24D] border-t-transparent animate-spin shrink-0" />
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium text-[#C9A24D]">
+              {LOADING_STEPS[loadingStep]}
+            </p>
+            <p className="text-xs opacity-65">
+              Researching {destination || "your route"} — cached guides load
+              almost instantaneously next time.
+            </p>
+          </div>
+        </div>
+      )}
 
       {guideError && <p className="text-sm text-red-400">{guideError}</p>}
 
