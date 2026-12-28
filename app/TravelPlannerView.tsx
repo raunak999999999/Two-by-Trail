@@ -99,6 +99,7 @@ export default function TravelPlannerView({
     }
 
     setLoadingGuide(true);
+    setGuide(null);
     setGuideError("");
     setFromCache(false);
 
@@ -128,11 +129,10 @@ export default function TravelPlannerView({
           );
         }
       } else {
-        setGuide(
-          `Day 1 — Arrive in ${target} & Settle In: Skip main-market cafes; walk the outer ridge or village lane at dusk.\n` +
-            `Day 2 — Slow Trail Loop: Start before 7 AM for ${vibe.toLowerCase()}, carrying water and cash for small dhabas.\n` +
-            `Day 3 — Local Detour: Talk to a homestay host about one lesser-known viewpoint or craft stop.\n` +
-            `Day 4 — Unhurried Departure: Keep a ${budget.toLowerCase()} buffer for local buses or train delays.`
+        const errData = await res.json().catch(() => null);
+        setGuideError(
+          errData?.error ||
+            "Our live trail researcher is briefly busy right now. Please try again in a few seconds."
         );
       }
     } catch {
@@ -310,7 +310,11 @@ export default function TravelPlannerView({
         </div>
       )}
 
-      {guideError && <p className="text-sm text-red-400">{guideError}</p>}
+      {guideError && (
+        <div className="p-4 rounded-xl border border-red-400/30 bg-red-500/10 text-sm text-red-300">
+          {guideError}
+        </div>
+      )}
 
       {guide && (
         <section className={`p-6 sm:p-8 rounded-xl border space-y-6 ${cardClass}`}>
