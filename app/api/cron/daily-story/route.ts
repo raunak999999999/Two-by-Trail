@@ -1,6 +1,72 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
+const REGIONS = [
+  // North & Western Himalayas
+  "Kumaon-Garhwal",
+  "Spiti / Kinnaur",
+  "Chamba & Pangi Valley",
+  "Zanskar & Suru Valley",
+  "Tirthan & Great Himalayan foothills",
+
+  // Northeast & Eastern Himalayas
+  "Eastern Himalayas (Sikkim / Darjeeling-Kalimpong)",
+  "Arunachal foothills & Ziro / Mechuka",
+  "Meghalaya (West Khasi & Garo Hills)",
+  "Majuli & Upper Assam river islands",
+  "Nagaland & Manipur hill villages",
+  "Tripura & Mizoram ridges",
+
+  // West & Central India
+  "Aravalli foothills (Kumbhalgarh / Sirohi)",
+  "Rann of Kutch & Banni grasslands",
+  "Saurashtra coast (Mahuva / Diu outskirts)",
+  "Konkan coast & Sahyadri passes",
+  "Western Ghats (Agumbe / Sakleshpur / Kodagu edges)",
+  "Vindhya / Bundelkhand (Orchha / Panna / Khajuraho outskirts)",
+  "Satpura range (Tamia / Patalkot)",
+  "Bastar & Dandakaranya plateau",
+  "Chota Nagpur plateau (Netarhat / Hazaribagh)",
+
+  // East & Coastal Plains
+  "Sundarbans tidal islands",
+  "Odisha hinterland (Koraput / Rayagada)",
+  "Chilika outskirts & northern Odisha coast",
+
+  // South India & Deccan
+  "Deccan plateau (Badami / Aihole / Bidar)",
+  "Malabar hinterland & Wayanad edges",
+  "Nilgiris outskirts (Kotagiri / Silent Valley belt)",
+  "Chettinad & rural Pudukkottai",
+  "Eastern Ghats (Araku / Lambasingi / Yelagiri)",
+  "Coromandel backwaters & Pulicat edge",
+  "Nallamala forest belt & Gandikota canyon",
+];
+
+const MODES = [
+  "passenger train",
+  "state bus",
+  "foot + local ferry",
+  "shared jeep",
+  "overnight local bus",
+];
+
+const WINDOWS = [
+  "pre-dawn",
+  "late monsoon",
+  "post-harvest dusk",
+  "winter fog morning",
+  "mid-afternoon heat",
+];
+
+const TENSIONS = [
+  "the schedule slipped and changed the plan",
+  "the map or online info turned out to be outdated",
+  "shared a table or ride with a local who knew a better stop",
+  "weather forced a short detour or wait",
+];
+
+const pick = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
 
 export async function GET(req: Request) {
   const authHeader = req.headers.get("authorization");
@@ -34,20 +100,34 @@ export async function GET(req: Request) {
     .map((s: { location: string }) => s.location)
     .join(", ");
 
-  const prompt = `Write one short, atmospheric editorial travel dispatch for "Two by Trail" about a real, offbeat, uncrowded destination in India.
-Avoid repeating these recent locations: ${usedLocations || "none yet"}.
+  const prompt = `You are writing a daily field dispatch for "Two by Trail" about a real, offbeat, uncrowded destination in India for skeptical, experienced travelers.
+Write like a lived-in, first-person notebook entry—specific, unsentimental, grounded in friction and honest detail. Do NOT include any author or writer name inside the story.
+
+Today's seed:
+- Region: ${pick(REGIONS)}
+- Mode: ${pick(MODES)}
+- Window: ${pick(WINDOWS)}
+- Tension: ${pick(TENSIONS)}
+
+Rules:
+- Total length of the "content" paragraphs combined MUST be between 300 and 350 words.
+- Avoid repeating these recent locations: ${usedLocations || "none yet"}.
+- Include at least 2 concrete sensory details (smell, sound, texture, temperature) and 1–2 small practical numbers (cost in ₹, exact time, distance in km, or altitude).
+- Include 1 moment of real friction, delay, or wrong assumption.
+- Never use: "hidden gem", "bucket list", "tapestry", "breathtaking", "unforgettable", "delve", "testament", "nestled", or "whether you're a...".
+- End on a grounded observation, not a moral, travel-brochure summary, or call to action.
 
 Return ONLY valid JSON with this exact structure (no markdown fences):
 {
-  "title": "Evocative 4-8 word title",
+  "title": "Grounded 4-8 word title (no clichés)",
   "location": "Place Name, State",
   "vibe": "One of: Slow Travel | No Crowds | Train Journeys | Mountain Trails | Coastal Calm | Local Culture",
   "readTime": "3 min read",
-  "excerpt": "One compelling 20-30 word summary sentence.",
+  "excerpt": "One crisp 20-30 word summary sentence.",
   "content": [
-    "Paragraph 1 (vivid scene-setting, 3-4 sentences).",
-    "Paragraph 2 (local detail, route or hidden spot, 3-4 sentences).",
-    "Paragraph 3 (practical quiet-travel takeaway, 2-3 sentences)."
+    "Paragraph 1 (concrete scene-setting + arrival detail, ~100-120 words).",
+    "Paragraph 2 (local detail, route quirk, or the friction/wrong assumption, ~110-130 words).",
+    "Paragraph 3 (grounded observation or quiet takeaway, ~80-100 words)."
   ]
 }`;
 
@@ -86,7 +166,7 @@ Return ONLY valid JSON with this exact structure (no markdown fences):
     const { error: insertError } = await supabase.from("stories").insert({
       id: slug,
       title: parsed.title,
-      author: "Two by Trail Desk",
+      author: "Two by Trail",
       location: parsed.location,
       date: today,
       read_time: parsed.readTime || "3 min read",
