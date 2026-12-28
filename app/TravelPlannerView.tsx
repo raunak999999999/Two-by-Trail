@@ -156,7 +156,8 @@ export default function TravelPlannerView({
       localStorage.setItem(CHAT_LIMIT_KEY, String(used + 1));
     }
 
-    setMessages((prev) => [...prev, { role: "user", text: question }]);
+    const historyToSend = [...messages, { role: "user" as const, text: question }];
+    setMessages(historyToSend);
     setChatInput("");
     setLoadingChat(true);
 
@@ -167,21 +168,25 @@ export default function TravelPlannerView({
         body: JSON.stringify({
           question,
           destination: destination || initialDestination || "India",
+          history: historyToSend.slice(-6),
         }),
       });
 
+      const data = await res.json().catch(() => null);
+
       if (res.ok) {
-        const data = await res.json();
         const reply =
-          data.answer || data.reply || data.text || "Got it — noted for your route.";
+          data?.answer ||
+          data?.reply ||
+          data?.text ||
+          "Got it — noted for your route.";
         setMessages((prev) => [...prev, { role: "assistant", text: reply }]);
       } else {
+        const errMsg =
+          data?.error || `Trail Assistant returned ${res.status}.`;
         setMessages((prev) => [
           ...prev,
-          {
-            role: "assistant",
-            text: "For quiet travel, book regional connections early, confirm last-mile transport before sunset, and keep offline maps downloaded.",
-          },
+          { role: "assistant", text: `Error: ${errMsg}` },
         ]);
       }
     } catch {
@@ -189,7 +194,7 @@ export default function TravelPlannerView({
         ...prev,
         {
           role: "assistant",
-          text: "Connection hiccup while answering — try again in a moment.",
+          text: "Network error reaching /api/ask — please try again.",
         },
       ]);
     } finally {
