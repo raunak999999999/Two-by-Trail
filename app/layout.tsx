@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Playfair_Display, DM_Sans, Space_Mono } from "next/font/google";
+import CopyrightYear from "@/components/CopyrightYear";
 import "./globals.css";
 
 const playfair = Playfair_Display({
@@ -40,7 +41,9 @@ export default function RootLayout({
       <body className={`${dmSans.className} antialiased min-h-screen flex flex-col`}>
         <div className="flex-1">{children}</div>
         <footer className="border-t border-neutral-200 py-6 text-center text-xs text-neutral-500">
-          <span>&copy; {new Date().getFullYear()} Two by Trail</span>
+          <span>
+            &copy; <CopyrightYear /> Two by Trail
+          </span>
           <span className="mx-2">&middot;</span>
           <Link href="/privacy" className="hover:text-neutral-900">
             Privacy
