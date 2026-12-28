@@ -10,6 +10,19 @@ type ChatMessage = {
   text: string;
 };
 
+type GuideData = {
+  destination?: string;
+  summary?: string;
+  bestTime?: string;
+  crowdLevel?: string;
+  mustVisit?: string[];
+  offbeatSpots?: string[];
+  localFood?: string[];
+  worthItBuys?: string[];
+  howToReach?: string;
+  dayPlan?: { day: string; plan: string }[];
+};
+
 export default function TravelPlannerView({
   darkMode,
   initialDestination = "",
@@ -25,7 +38,8 @@ export default function TravelPlannerView({
   const [days, setDays] = useState("4");
   const [vibe, setVibe] = useState("Slow Travel & Zero Crowds");
   const [budget, setBudget] = useState("Moderate");
-  const [guide, setGuide] = useState<string>("");
+  const [guide, setGuide] = useState<GuideData | string | null>(null);
+  const [fromCache, setFromCache] = useState(false);
   const [loadingGuide, setLoadingGuide] = useState(false);
   const [guideError, setGuideError] = useState<string>("");
 
@@ -66,6 +80,7 @@ export default function TravelPlannerView({
 
     setLoadingGuide(true);
     setGuideError("");
+    setFromCache(false);
 
     try {
       const res = await fetch("/api/plan", {
@@ -81,12 +96,17 @@ export default function TravelPlannerView({
 
       if (res.ok) {
         const data = await res.json();
-        setGuide(
-          data.plan ||
-            data.guide ||
-            data.text ||
-            JSON.stringify(data, null, 2)
-        );
+        setFromCache(Boolean(data.fromCache));
+        if (data.guide && typeof data.guide === "object") {
+          setGuide(data.guide as GuideData);
+        } else {
+          setGuide(
+            data.plan ||
+              (typeof data.guide === "string" ? data.guide : null) ||
+              data.text ||
+              JSON.stringify(data, null, 2)
+          );
+        }
       } else {
         setGuide(
           `Day 1 — Arrive in ${target} & Settle In: Skip main-market cafes; walk the outer ridge or village lane at dusk.\n` +
@@ -164,6 +184,9 @@ export default function TravelPlannerView({
   const inputClass = darkMode
     ? "bg-[#141716] border-[#C9A24D]/30 text-[#F5F0E6]"
     : "bg-white border-[#065F46]/25 text-[#18181B]";
+
+  const sectionLabelClass =
+    "font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-2";
 
   return (
     <div className="relative z-10 w-full max-w-5xl mx-auto text-left space-y-8">
@@ -250,18 +273,119 @@ export default function TravelPlannerView({
         </div>
       </form>
 
-      {guideError && (
-        <p className="text-sm text-red-400">{guideError}</p>
-      )}
+      {guideError && <p className="text-sm text-red-400">{guideError}</p>}
 
       {guide && (
-        <section className={`p-6 sm:p-8 rounded-xl border ${cardClass}`}>
-          <h2 className="font-[family-name:var(--font-playfair)] text-2xl font-semibold mb-4">
-            Your {destination} Route
-          </h2>
-          <div className="whitespace-pre-line text-sm leading-relaxed opacity-90">
-            {guide}
+        <section className={`p-6 sm:p-8 rounded-xl border space-y-6 ${cardClass}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C9A24D]/20 pb-4">
+            <h2 className="font-[family-name:var(--font-playfair)] text-2xl font-semibold">
+              {typeof guide === "object" && guide.destination
+                ? guide.destination
+                : `Your ${destination} Route`}
+            </h2>
+            {fromCache && (
+              <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#065F46]/20 text-[#C9A24D] border border-[#C9A24D]/30">
+                Instant Cache
+              </span>
+            )}
           </div>
+
+          {typeof guide === "string" ? (
+            <div className="whitespace-pre-line text-sm leading-relaxed opacity-90">
+              {guide}
+            </div>
+          ) : (
+            <div className="space-y-6 text-sm leading-relaxed">
+              {guide.summary && <p className="opacity-90 text-base">{guide.summary}</p>}
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                {guide.bestTime && (
+                  <div className="p-4 rounded-lg border border-[#C9A24D]/15 bg-[#C9A24D]/5">
+                    <h3 className={sectionLabelClass}>Best Time</h3>
+                    <p className="opacity-90">{guide.bestTime}</p>
+                  </div>
+                )}
+                {guide.crowdLevel && (
+                  <div className="p-4 rounded-lg border border-[#C9A24D]/15 bg-[#C9A24D]/5">
+                    <h3 className={sectionLabelClass}>Crowd Level</h3>
+                    <p className="opacity-90">{guide.crowdLevel}</p>
+                  </div>
+                )}
+              </div>
+
+              {guide.howToReach && (
+                <div>
+                  <h3 className={sectionLabelClass}>How to Reach</h3>
+                  <p className="opacity-90">{guide.howToReach}</p>
+                </div>
+              )}
+
+              <div className="grid sm:grid-cols-2 gap-6">
+                {guide.mustVisit && guide.mustVisit.length > 0 && (
+                  <div>
+                    <h3 className={sectionLabelClass}>Must Visit</h3>
+                    <ul className="list-disc pl-5 space-y-1.5 opacity-90">
+                      {guide.mustVisit.map((item, i) => (
+                        <li key={i}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {guide.offbeatSpots && guide.offbeatSpots.length > 0 && (
+                  <div>
+                    <h3 className={sectionLabelClass}>Offbeat Spots</h3>
+                    <ul className="list-disc pl-5 space-y-1.5 opacity-90">
+                      {guide.offbeatSpots.map((item, i) => (
+                        <li key={i}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {guide.localFood && guide.localFood.length > 0 && (
+                  <div>
+                    <h3 className={sectionLabelClass}>Local Food</h3>
+                    <ul className="list-disc pl-5 space-y-1.5 opacity-90">
+                      {guide.localFood.map((item, i) => (
+                        <li key={i}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {guide.worthItBuys && guide.worthItBuys.length > 0 && (
+                  <div>
+                    <h3 className={sectionLabelClass}>Worth-It Buys</h3>
+                    <ul className="list-disc pl-5 space-y-1.5 opacity-90">
+                      {guide.worthItBuys.map((item, i) => (
+                        <li key={i}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+
+              {guide.dayPlan && guide.dayPlan.length > 0 && (
+                <div>
+                  <h3 className={sectionLabelClass}>Day-by-Day Plan</h3>
+                  <div className="space-y-3">
+                    {guide.dayPlan.map((step, i) => (
+                      <div
+                        key={i}
+                        className="p-4 rounded-lg border border-[#C9A24D]/15 bg-[#065F46]/5"
+                      >
+                        <span className="font-semibold text-[#C9A24D] block mb-1">
+                          {step.day}
+                        </span>
+                        <p className="opacity-90">{step.plan}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
 
