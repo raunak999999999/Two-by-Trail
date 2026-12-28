@@ -27,164 +27,76 @@ type GuidePayload = {
   dayPlan?: DayPlanItem[];
 };
 
-type CachedEntry = {
-  guide: GuidePayload;
-  sources: unknown[];
-  updatedAt: number;
-};
-
-const PROVIDER_TIMEOUT_MS = 10_000;
-const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
-
-// Fast in-memory L1 cache for instant repeat hits on warm server instances
-const memoryCache = new Map<string, CachedEntry>();
-
 const norm = (value: string) =>
-  value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, "")
-    .replace(/\s+/g, " ");
+  value.trim().toLowerCase().replace(/\s+/g, " ");
 
-async function fetchWithTimeout(
-  url: string,
-  options: RequestInit,
-  timeoutMs = PROVIDER_TIMEOUT_MS
-): Promise<Response> {
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(id);
-  }
-}
-
-/** 1. PRIMARY: Groq (current active free-tier model: openai/gpt-oss-120b) */
-async function generateWithGroq(prompt: string): Promise<string | null> {
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) return null;
-
-  const modelsToTry = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
-
-  for (const model of modelsToTry) {
-    try {
-      const res = await fetchWithTimeout(
-        "https://api.groq.com/openai/v1/chat/completions",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model,
-            messages: [
-              {
-                role: "system",
-                content:
-                  "You are a grounded, practical travel researcher. Return ONLY a valid raw JSON object—no markdown fences, no extra commentary.",
-              },
-              { role: "user", content: prompt },
-            ],
-            response_format: { type: "json_object" },
-            temperature: 0.4,
-          }),
-        }
-      );
-
-      if (!res.ok) {
-        const errText = await res.text().catch(() => "");
-        console.warn(`Groq (${model}) failed:`, res.status, errText.slice(0, 200));
-        continue;
-      }
-
-      const data = await res.json();
-      const content = data?.choices?.[0]?.message?.content;
-      if (content) return content;
-    } catch (err) {
-      console.warn(`Groq (${model}) errored/timed out:`, err);
-    }
-  }
-  return null;
-}
-
-/** 2. SECONDARY: Direct Gemini (current stable models) */
-async function generateWithGemini(prompt: string): Promise<string | null> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-
-  const ai = new GoogleGenAI({ apiKey });
-  const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
-
-  for (const model of modelsToTry) {
-    try {
-      const result = await Promise.race([
-        ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            temperature: 0.4,
-          },
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Gemini timeout")), PROVIDER_TIMEOUT_MS)
-        ),
-      ]);
-
-      if (result.text) return result.text;
-    } catch (err) {
-      console.warn(`Gemini (${model}) failed/timed out:`, err);
-    }
-  }
-  return null;
-}
-
-/** 3. TERTIARY: OpenRouter (last-resort fallback) */
 async function generateWithOpenRouter(prompt: string): Promise<string | null> {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) {
+    console.warn("OPENROUTER_API_KEY is missing.");
+    return null;
+  }
 
   try {
-    const res = await fetchWithTimeout(
-      "https://openrouter.ai/api/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": "https://two-by-trail.vercel.app",
-          "X-Title": "Two by Trail",
-        },
-        body: JSON.stringify({
-          model: "openrouter/free",
-          messages: [
-            {
-              role: "system",
-              content:
-                "You are a grounded, practical travel researcher. Return ONLY a valid raw JSON object—no markdown fences, no extra commentary.",
-            },
-            { role: "user", content: prompt },
-          ],
-          temperature: 0.4,
-        }),
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://two-by-trail.vercel.app",
+        "X-Title": "Two by Trail",
       },
-      12_000
-    );
+      body: JSON.stringify({
+        model: "openrouter/free",
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a grounded, practical travel researcher. Return ONLY a valid raw JSON object—no markdown fences, no extra commentary.",
+          },
+          { role: "user", content: prompt },
+        ],
+        temperature: 0.4,
+      }),
+    });
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      console.warn("OpenRouter failed:", res.status, errText.slice(0, 200));
+      console.warn("OpenRouter failed:", res.status, errText.slice(0, 300));
       return null;
     }
 
     const data = await res.json();
     return data?.choices?.[0]?.message?.content || null;
   } catch (err) {
-    console.warn("OpenRouter errored/timed out:", err);
+    console.warn("OpenRouter errored:", err);
     return null;
   }
+}
+
+async function generateWithGemini(prompt: string): Promise<string | null> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    console.warn("GEMINI_API_KEY is missing.");
+    return null;
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+  const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+
+  for (const model of modelsToTry) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: { responseMimeType: "application/json" },
+      });
+      if (response.text) return response.text;
+    } catch (err) {
+      console.warn(`Gemini model ${model} failed:`, err);
+    }
+  }
+  return null;
 }
 
 function parseGuideJson(raw: string): GuidePayload {
@@ -264,24 +176,23 @@ function normalizeDayPlan(
   return { ...guide, dayPlan: adjusted };
 }
 
-async function runGuideGeneration(prompt: string): Promise<{
-  guide: GuidePayload;
-  provider: string;
-} | null> {
-  const providers: Array<[string, (p: string) => Promise<string | null>]> = [
-    ["groq", generateWithGroq],
-    ["gemini", generateWithGemini],
-    ["openrouter", generateWithOpenRouter],
-  ];
-
-  for (const [name, fn] of providers) {
-    const rawText = await fn(prompt);
-    if (!rawText) continue;
-
+async function runGuideGeneration(prompt: string): Promise<any> {
+  // Gemini first for faster structured JSON; OpenRouter as fallback (no 15s cap)
+  let rawText = await generateWithGemini(prompt);
+  if (rawText) {
     try {
-      return { guide: parseGuideJson(rawText), provider: name };
+      return parseGuideJson(rawText);
     } catch (err) {
-      console.warn(`${name} returned invalid JSON, trying next provider:`, err);
+      console.warn("Gemini returned invalid JSON, falling back to OpenRouter:", err);
+    }
+  }
+
+  rawText = await generateWithOpenRouter(prompt);
+  if (rawText) {
+    try {
+      return parseGuideJson(rawText);
+    } catch (err) {
+      console.warn("OpenRouter returned invalid JSON:", err);
     }
   }
 
@@ -306,20 +217,7 @@ export async function POST(req: Request) {
 
     const cacheKey = `v2|${norm(cleanDest)}|${dayCount}|${norm(budgetLabel)}|${norm(vibeLabel)}`;
 
-    // 1A. L1 Memory cache check (instant, ~1ms)
-    const memHit = memoryCache.get(cacheKey);
-    if (memHit && Date.now() - memHit.updatedAt < FOURTEEN_DAYS_MS) {
-      return NextResponse.json({
-        guide: normalizeDayPlan(memHit.guide, dayCount, cleanDest, vibeLabel),
-        sources: memHit.sources,
-        weather: null,
-        communityNotes: [],
-        fromCache: true,
-        cacheStatus: "memory-hit",
-      });
-    }
-
-    // 1B. L2 Supabase cache check (14-day fresh window)
+    // 1. Check Supabase cache (14-day fresh window)
     const cacheRes = await supabase
       .from("cached_guides")
       .select("*")
@@ -330,40 +228,36 @@ export async function POST(req: Request) {
       console.error("Supabase cache read failed:", cacheRes.error);
     }
 
+    const weather = null;
+    const communityNotes: unknown[] = [];
+
     if (cacheRes.data) {
       const updatedAt = new Date(cacheRes.data.updated_at).getTime();
-      if (!Number.isNaN(updatedAt) && Date.now() - updatedAt < FOURTEEN_DAYS_MS) {
+      const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+      if (!Number.isNaN(updatedAt) && Date.now() - updatedAt < fourteenDaysMs) {
         const cachedGuide = normalizeDayPlan(
           (cacheRes.data.guide || {}) as GuidePayload,
           dayCount,
           cleanDest,
           vibeLabel
         );
-        // Backfill L1 memory cache
-        memoryCache.set(cacheKey, {
-          guide: cachedGuide,
-          sources: cacheRes.data.sources || [],
-          updatedAt,
-        });
-
         return NextResponse.json({
           guide: cachedGuide,
           sources: cacheRes.data.sources || [],
-          weather: null,
-          communityNotes: [],
+          weather,
+          communityNotes,
           fromCache: true,
-          cacheStatus: "supabase-hit",
         });
       }
     }
 
-    // 2. Generate live guide (Groq -> Gemini -> OpenRouter)
-    const result = await runGuideGeneration(
+    // 2. Generate guide
+    const guide = await runGuideGeneration(
       buildPrompt(cleanDest, dayCount, budgetLabel, vibeLabel)
     );
 
-    // 3. Fallback to stale Supabase cache if all providers fail
-    if (!result) {
+    // 3. Fallback to stale cached guide if providers are unavailable
+    if (!guide) {
       if (cacheRes.data) {
         const staleGuide = normalizeDayPlan(
           (cacheRes.data.guide || {}) as GuidePayload,
@@ -374,10 +268,9 @@ export async function POST(req: Request) {
         return NextResponse.json({
           guide: staleGuide,
           sources: cacheRes.data.sources || [],
-          weather: null,
-          communityNotes: [],
+          weather,
+          communityNotes,
           fromCache: true,
-          cacheStatus: "supabase-stale",
         });
       }
       return NextResponse.json(
@@ -390,21 +283,12 @@ export async function POST(req: Request) {
     }
 
     const normalizedGuide = normalizeDayPlan(
-      result.guide,
+      guide,
       dayCount,
       cleanDest,
       vibeLabel
     );
-    const nowMs = Date.now();
 
-    // Save to L1 memory cache immediately
-    memoryCache.set(cacheKey, {
-      guide: normalizedGuide,
-      sources: [],
-      updatedAt: nowMs,
-    });
-
-    // Save to L2 Supabase cache
     const { error: upsertError } = await supabase
       .from("cached_guides")
       .upsert(
@@ -413,7 +297,7 @@ export async function POST(req: Request) {
           destination: cleanDest,
           guide: normalizedGuide,
           sources: [],
-          updated_at: new Date(nowMs).toISOString(),
+          updated_at: new Date().toISOString(),
         },
         { onConflict: "cache_key" }
       );
@@ -425,11 +309,9 @@ export async function POST(req: Request) {
     return NextResponse.json({
       guide: normalizedGuide,
       sources: [],
-      weather: null,
-      communityNotes: [],
+      weather,
+      communityNotes,
       fromCache: false,
-      provider: result.provider,
-      cacheStatus: upsertError ? "miss-upsert-failed" : "miss-saved",
     });
   } catch (err: unknown) {
     console.error("Travel Planner API error:", err);
