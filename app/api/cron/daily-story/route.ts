@@ -68,12 +68,18 @@ const TENSIONS = [
 
 const pick = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
 
+// Format current date as YYYY-MM-DD in IST (UTC+5:30)
+function getTodayIST(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
 export async function GET(req: Request) {
   const authHeader = req.headers.get("authorization");
   if (
     process.env.CRON_SECRET &&
     authHeader !== `Bearer ${process.env.CRON_SECRET}`
   ) {
+    console.warn("[daily-story] Unauthorized request blocked");
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -82,6 +88,7 @@ export async function GET(req: Request) {
   const geminiKey = process.env.GEMINI_API_KEY;
 
   if (!supabaseUrl || !serviceKey || !geminiKey) {
+    console.error("[daily-story] Missing required environment variables");
     return NextResponse.json(
       { error: "Missing required environment variables" },
       { status: 500 }
@@ -89,6 +96,29 @@ export async function GET(req: Request) {
   }
 
   const supabase = createClient(supabaseUrl, serviceKey);
+  const today = getTodayIST();
+
+  // 1. Duplicate-story guard: skip if today's dispatch already exists
+  const { data: existingToday, error: checkError } = await supabase
+    .from("stories")
+    .select("id, title")
+    .eq("date", today)
+    .limit(1);
+
+  if (checkError) {
+    console.error("[daily-story] Failed checking existing stories:", checkError.message);
+    return NextResponse.json({ error: checkError.message }, { status: 500 });
+  }
+
+  if (existingToday && existingToday.length > 0) {
+    console.log(`[daily-story] Skipped — dispatch already exists for ${today}: ${existingToday[0].id}`);
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+      id: existingToday[0].id,
+      title: existingToday[0].title,
+    });
+  }
 
   const { data: recentStories } = await supabase
     .from("stories")
@@ -100,14 +130,21 @@ export async function GET(req: Request) {
     .map((s: { location: string }) => s.location)
     .join(", ");
 
+  const region = pick(REGIONS);
+  const mode = pick(MODES);
+  const windowLabel = pick(WINDOWS);
+  const tension = pick(TENSIONS);
+
+  console.log(`[daily-story] Generating ${today} dispatch (${region} | ${mode})`);
+
   const prompt = `You are writing a daily field dispatch for "Two by Trail" about a real, offbeat, uncrowded destination in India for skeptical, experienced travelers.
 Write like a lived-in, first-person notebook entry—specific, unsentimental, grounded in friction and honest detail. Do NOT include any author or writer name inside the story.
 
 Today's seed:
-- Region: ${pick(REGIONS)}
-- Mode: ${pick(MODES)}
-- Window: ${pick(WINDOWS)}
-- Tension: ${pick(TENSIONS)}
+- Region: ${region}
+- Mode: ${mode}
+- Window: ${windowLabel}
+- Tension: ${tension}
 
 Rules:
 - Total length of the "content" paragraphs combined MUST be between 300 and 350 words.
@@ -145,10 +182,20 @@ Return ONLY valid JSON with this exact structure (no markdown fences):
     );
 
     const geminiData = await geminiRes.json();
+
+    if (!geminiRes.ok) {
+      console.error("[daily-story] Gemini API error:", geminiRes.status, JSON.stringify(geminiData));
+      return NextResponse.json(
+        { error: "Gemini API request failed", status: geminiRes.status },
+        { status: 502 }
+      );
+    }
+
     const rawText =
       geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "";
 
     if (!rawText) {
+      console.error("[daily-story] Empty response from Gemini:", JSON.stringify(geminiData));
       return NextResponse.json(
         { error: "Empty response from Gemini", details: geminiData },
         { status: 502 }
@@ -156,7 +203,6 @@ Return ONLY valid JSON with this exact structure (no markdown fences):
     }
 
     const parsed = JSON.parse(rawText);
-    const today = new Date().toISOString().slice(0, 10);
     const cleanLoc = String(parsed.location || "dispatch")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
@@ -178,14 +224,17 @@ Return ONLY valid JSON with this exact structure (no markdown fences):
     });
 
     if (insertError) {
+      console.error("[daily-story] Supabase insert error:", insertError.message);
       return NextResponse.json(
         { error: insertError.message },
         { status: 500 }
       );
     }
 
+    console.log(`[daily-story] Published: ${slug} — "${parsed.title}"`);
     return NextResponse.json({ ok: true, id: slug, title: parsed.title });
   } catch (err) {
+    console.error("[daily-story] Unhandled error:", String(err));
     return NextResponse.json(
       { error: "Failed to generate daily story", details: String(err) },
       { status: 500 }
