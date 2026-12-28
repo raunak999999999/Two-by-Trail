@@ -25,6 +25,9 @@ type GuidePayload = {
   dayPlan?: DayPlanItem[];
 };
 
+const norm = (value: string) =>
+  value.trim().toLowerCase().replace(/\s+/g, " ");
+
 async function generateWithOpenRouter(prompt: string): Promise<string | null> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return null;
@@ -190,7 +193,7 @@ async function runGuideGeneration(prompt: string): Promise<any> {
 export async function POST(req: Request) {
   try {
     const { destination, days, budget, vibe } = await req.json();
-    const cleanDest = (destination || "").trim();
+    const cleanDest = (destination || "").trim().replace(/\s+/g, " ");
 
     if (!cleanDest) {
       return NextResponse.json(
@@ -200,10 +203,10 @@ export async function POST(req: Request) {
     }
 
     const dayCount = Math.min(Math.max(Number(days) || 4, 1), 21);
-    const budgetLabel = (budget || "Budget / Backpacker").trim();
-    const vibeLabel = (vibe || "Offbeat & No Crowds").trim();
+    const budgetLabel = (budget || "Budget / Backpacker").trim().replace(/\s+/g, " ");
+    const vibeLabel = (vibe || "Offbeat & No Crowds").trim().replace(/\s+/g, " ");
 
-    const cacheKey = `v2|${cleanDest.toLowerCase()}|${dayCount}|${budgetLabel.toLowerCase()}|${vibeLabel.toLowerCase()}`;
+    const cacheKey = `v2|${norm(cleanDest)}|${dayCount}|${norm(budgetLabel)}|${norm(vibeLabel)}`;
 
     // 1. Check Supabase cache (14-day fresh window)
     const cacheRes = await supabase
@@ -212,13 +215,17 @@ export async function POST(req: Request) {
       .eq("cache_key", cacheKey)
       .maybeSingle();
 
+    if (cacheRes.error) {
+      console.error("Supabase cache read failed:", cacheRes.error);
+    }
+
     const weather = null;
     const communityNotes: unknown[] = [];
 
     if (cacheRes.data) {
       const updatedAt = new Date(cacheRes.data.updated_at).getTime();
       const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
-      if (Date.now() - updatedAt < fourteenDaysMs) {
+      if (!Number.isNaN(updatedAt) && Date.now() - updatedAt < fourteenDaysMs) {
         const cachedGuide = normalizeDayPlan(
           (cacheRes.data.guide || {}) as GuidePayload,
           dayCount,
@@ -273,13 +280,22 @@ export async function POST(req: Request) {
       vibeLabel
     );
 
-    await supabase.from("cached_guides").upsert({
-      cache_key: cacheKey,
-      destination: cleanDest,
-      guide: normalizedGuide,
-      sources: [],
-      updated_at: new Date().toISOString(),
-    });
+    const { error: upsertError } = await supabase
+      .from("cached_guides")
+      .upsert(
+        {
+          cache_key: cacheKey,
+          destination: cleanDest,
+          guide: normalizedGuide,
+          sources: [],
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "cache_key" }
+      );
+
+    if (upsertError) {
+      console.error("Supabase cache upsert failed:", upsertError);
+    }
 
     return NextResponse.json({
       guide: normalizedGuide,
