@@ -81,18 +81,57 @@ function buildDayPlan(
 
 async function fetchLiveWeather(cleanDest: string): Promise<WeatherInfo | null> {
   try {
-    const geoRes = await fetch(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
-        cleanDest
-      )}&count=1&language=en&format=json`
-    );
-    if (!geoRes.ok) return null;
-    const geoData = await geoRes.json();
-    const place = geoData?.results?.[0];
-    if (!place) return null;
+    let lat: number | null = null;
+    let lon: number | null = null;
 
+    // 1. Try Open-Meteo geocoding first (full string, then before any comma)
+    const queries = [cleanDest];
+    const shortName = cleanDest.split(",")[0]?.trim();
+    if (shortName && shortName !== cleanDest) {
+      queries.push(shortName);
+    }
+
+    for (const q of queries) {
+      const geoRes = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+          q
+        )}&count=1&language=en&format=json`
+      );
+      if (geoRes.ok) {
+        const geoData = await geoRes.json();
+        const place = geoData?.results?.[0];
+        if (place?.latitude != null && place?.longitude != null) {
+          lat = Number(place.latitude);
+          lon = Number(place.longitude);
+          break;
+        }
+      }
+    }
+
+    // 2. Fallback to OpenStreetMap Nominatim (valleys, regions, & offbeat spots)
+    if (lat === null || lon === null) {
+      const nomRes = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
+          cleanDest
+        )}`,
+        {
+          headers: { "User-Agent": "TwoByTrail/1.0 (travel planner)" },
+        }
+      );
+      if (nomRes.ok) {
+        const arr = await nomRes.json();
+        if (Array.isArray(arr) && arr[0]?.lat && arr[0]?.lon) {
+          lat = Number(arr[0].lat);
+          lon = Number(arr[0].lon);
+        }
+      }
+    }
+
+    if (lat === null || lon === null) return null;
+
+    // 3. Fetch current weather from Open-Meteo using those coordinates
     const wxRes = await fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,wind_speed_10m,weather_code&timezone=auto`
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m,weather_code&timezone=auto`
     );
     if (!wxRes.ok) return null;
     const wxData = await wxRes.json();
