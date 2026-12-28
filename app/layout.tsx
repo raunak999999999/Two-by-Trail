@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Playfair_Display, DM_Sans, Space_Mono } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
 import CopyrightYear from "@/components/CopyrightYear";
 import "./globals.css";
 
@@ -72,6 +73,7 @@ export default function RootLayout({
             Terms
           </Link>
         </footer>
+        <Analytics />
       </body>
     </html>
   );
