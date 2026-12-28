@@ -31,6 +31,9 @@ type GuideData = {
   dayPlan?: { day: string; plan: string }[];
 };
 
+const norm = (value: string) =>
+  value.trim().toLowerCase().replace(/\s+/g, " ");
+
 export default function TravelPlannerView({
   darkMode,
   initialDestination = "",
@@ -51,6 +54,9 @@ export default function TravelPlannerView({
   const [loadingGuide, setLoadingGuide] = useState(false);
   const [guideError, setGuideError] = useState<string>("");
   const [loadingStep, setLoadingStep] = useState(0);
+
+  const [polishing, setPolishing] = useState(false);
+  const [polishError, setPolishError] = useState("");
 
   const [chatInput, setChatInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -101,6 +107,7 @@ export default function TravelPlannerView({
     setLoadingGuide(true);
     setGuide(null);
     setGuideError("");
+    setPolishError("");
     setFromCache(false);
 
     try {
@@ -136,9 +143,51 @@ export default function TravelPlannerView({
         );
       }
     } catch {
-      setGuideError("Could not generate a live guide right now. Please try again.");
+      setGuideError(
+        "Could not generate a live guide right now. Please try again."
+      );
     } finally {
       setLoadingGuide(false);
+    }
+  };
+
+  const handlePolishGuide = async () => {
+    if (!guide || typeof guide !== "object" || polishing) return;
+    setPolishing(true);
+    setPolishError("");
+
+    const dayCount = Math.min(Math.max(Number(days) || 4, 1), 21);
+    const cacheKey = `v2|${norm(destination)}|${dayCount}|${norm(budget)}|${norm(
+      vibe
+    )}`;
+
+    try {
+      const res = await fetch("/api/polish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guide,
+          destination,
+          days: dayCount,
+          budget,
+          vibe,
+          cacheKey,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.guide) {
+        setGuide(data.guide as GuideData);
+        setFromCache(true);
+      } else {
+        setPolishError(
+          data?.error ||
+            "AI polish is busy right now — your base guide is still ready."
+        );
+      }
+    } catch {
+      setPolishError("Network error while polishing.");
+    } finally {
+      setPolishing(false);
     }
   };
 
@@ -323,16 +372,33 @@ export default function TravelPlannerView({
 
       {guide && (
         <section className={`p-6 sm:p-8 rounded-xl border space-y-6 ${cardClass}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C9A24D]/20 pb-4">
-            <h2 className="font-[family-name:var(--font-playfair)] text-2xl font-semibold">
-              {typeof guide === "object" && guide.destination
-                ? guide.destination
-                : `Your ${destination} Route`}
-            </h2>
-            {fromCache && (
-              <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#065F46]/20 text-[#C9A24D] border border-[#C9A24D]/30">
-                Instant Cache
-              </span>
+          <div className="space-y-1 border-b border-[#C9A24D]/20 pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-[family-name:var(--font-playfair)] text-2xl font-semibold">
+                {typeof guide === "object" && guide.destination
+                  ? guide.destination
+                  : `Your ${destination} Route`}
+              </h2>
+              <div className="flex items-center gap-2">
+                {fromCache && (
+                  <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#065F46]/20 text-[#C9A24D] border border-[#C9A24D]/30">
+                    Instant Cache
+                  </span>
+                )}
+                {typeof guide === "object" && (
+                  <button
+                    type="button"
+                    onClick={handlePolishGuide}
+                    disabled={polishing}
+                    className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider px-3 py-1 rounded-full border border-[#C9A24D]/40 text-[#C9A24D] hover:bg-[#C9A24D]/10 transition disabled:opacity-50"
+                  >
+                    {polishing ? "Polishing..." : "Polish with AI"}
+                  </button>
+                )}
+              </div>
+            </div>
+            {polishError && (
+              <p className="text-xs text-red-300">{polishError}</p>
             )}
           </div>
 
