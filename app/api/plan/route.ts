@@ -7,6 +7,24 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
+type DayPlanItem = {
+  day: string;
+  plan: string;
+};
+
+type GuidePayload = {
+  destination?: string;
+  summary?: string;
+  bestTime?: string;
+  crowdLevel?: string;
+  mustVisit?: string[];
+  offbeatSpots?: string[];
+  localFood?: string[];
+  worthItBuys?: string[];
+  howToReach?: string;
+  dayPlan?: DayPlanItem[];
+};
+
 async function generateWithOpenRouter(prompt: string): Promise<string | null> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return null;
@@ -57,27 +75,115 @@ async function generateWithGemini(prompt: string): Promise<string | null> {
         config: { responseMimeType: "application/json" },
       });
       if (response.text) return response.text;
-    } catch (err) {
+    } catch {
       console.warn(`Gemini model ${model} failed, trying next fallback...`);
     }
   }
   return null;
 }
 
-function parseGuideJson(raw: string) {
+function parseGuideJson(raw: string): GuidePayload {
   const cleaned = raw
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
     .replace(/```$/i, "")
     .trim();
 
-  // Extract outermost JSON object in case a free model adds a brief intro/outro
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
   if (start === -1 || end === -1) {
     throw new Error("No JSON object found in model response");
   }
-  return JSON.parse(cleaned.slice(start, end + 1));
+  return JSON.parse(cleaned.slice(start, end + 1)) as GuidePayload;
+}
+
+function buildPrompt(
+  cleanDest: string,
+  dayCount: number,
+  budgetLabel: string,
+  vibeLabel: string,
+  strictRetry = false
+): string {
+  const retryNote = strictRetry
+    ? `\nCRITICAL: Your previous response did not have exactly ${dayCount} entries in "dayPlan". Output EVERY day from "Day 1" through "Day ${dayCount}".`
+    : "";
+
+  return `You are a grounded, practical travel researcher for "Two by Trail".
+Create an accurate, practical travel guide for:
+- Destination: ${cleanDest}
+- Duration: EXACTLY ${dayCount} ${dayCount === 1 ? "day" : "days"} (do NOT shorten or lengthen this)
+- Budget Style: ${budgetLabel}
+- Vibe: ${vibeLabel}${retryNote}
+
+Return ONLY a valid JSON object with this exact structure:
+{
+  "destination": "City/Region, State/Country",
+  "summary": "2-sentence overview tailored to the vibe.",
+  "bestTime": "Best months to visit and seasonal note",
+  "crowdLevel": "Low / Moderate / High + brief tip on avoiding crowds",
+  "mustVisit": ["Place 1 - short reason", "Place 2 - short reason", "Place 3 - short reason"],
+  "offbeatSpots": ["Hidden spot 1 - why it's special", "Hidden spot 2 - why it's special"],
+  "localFood": ["Dish 1 - taste & where to try", "Dish 2 - taste & where to try"],
+  "worthItBuys": ["Item 1 - approx price", "Item 2 - approx price"],
+  "howToReach": "Practical routes (train/bus/flight) with approximate fares",
+  "dayPlan": [
+    { "day": "Day 1", "plan": "Concise, realistic itinerary" }
+  ]
+}
+Rules for dayPlan:
+- Must contain EXACTLY ${dayCount} objects: "Day 1"${dayCount > 1 ? ` through "Day ${dayCount}"` : " only"}.
+- Never cap at 2 days when Duration is higher, and never add Day 2 when Duration is 1.`;
+}
+
+function normalizeDayPlan(
+  guide: GuidePayload,
+  dayCount: number,
+  cleanDest: string,
+  vibeLabel: string
+): GuidePayload {
+  const existing = Array.isArray(guide.dayPlan) ? [...guide.dayPlan] : [];
+
+  let adjusted: DayPlanItem[];
+  if (existing.length > dayCount) {
+    adjusted = existing.slice(0, dayCount);
+  } else {
+    adjusted = [...existing];
+    for (let i = existing.length + 1; i <= dayCount; i++) {
+      adjusted.push({
+        day: `Day ${i}`,
+        plan: `Unhurried ${vibeLabel.toLowerCase()} day around ${cleanDest}: explore a quieter neighborhood, local eateries, and late-afternoon viewpoints.`,
+      });
+    }
+  }
+
+  adjusted = adjusted.map((item, idx) => ({
+    day: item?.day?.trim() || `Day ${idx + 1}`,
+    plan: item?.plan?.trim() || `Explore ${cleanDest} at a slow pace.`,
+  }));
+
+  return { ...guide, dayPlan: adjusted };
+}
+
+async function runGuideGeneration(prompt: string): Promise<any> {
+  let rawText = await generateWithOpenRouter(prompt);
+  if (rawText) {
+    try {
+      return parseGuideJson(rawText);
+    } catch {
+      console.warn("OpenRouter returned invalid JSON, falling back to Gemini...");
+    }
+  }
+
+  rawText = await generateWithGemini(prompt);
+  if (rawText) {
+    try {
+      return parseGuideJson(rawText);
+    } catch {
+      console.warn("Gemini returned invalid JSON.");
+    }
+  }
+
+  return null;
 }
 
 export async function POST(req: Request) {
@@ -92,9 +198,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const cacheKey = `${cleanDest.toLowerCase()}|${days || "3-4 days"}|${
-      budget || "Budget / Backpacker"
-    }|${vibe || "Offbeat & No Crowds"}`;
+    const dayCount = Math.min(Math.max(Number(days) || 4, 1), 21);
+    const budgetLabel = (budget || "Budget / Backpacker").trim();
+    const vibeLabel = (vibe || "Offbeat & No Crowds").trim();
+
+    const cacheKey = `v2|${cleanDest.toLowerCase()}|${dayCount}|${budgetLabel.toLowerCase()}|${vibeLabel.toLowerCase()}`;
 
     // 1. Check Supabase cache (14-day fresh window)
     const cacheRes = await supabase
@@ -110,8 +218,14 @@ export async function POST(req: Request) {
       const updatedAt = new Date(cacheRes.data.updated_at).getTime();
       const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
       if (Date.now() - updatedAt < fourteenDaysMs) {
+        const cachedGuide = normalizeDayPlan(
+          (cacheRes.data.guide || {}) as GuidePayload,
+          dayCount,
+          cleanDest,
+          vibeLabel
+        );
         return NextResponse.json({
-          guide: cacheRes.data.guide,
+          guide: cachedGuide,
           sources: cacheRes.data.sources || [],
           weather,
           communityNotes,
@@ -120,55 +234,34 @@ export async function POST(req: Request) {
       }
     }
 
-    // 2. Build prompt
-    const prompt = `You are a grounded, practical travel researcher for "Two by Trail".
-Create an accurate, practical travel guide for:
-- Destination: ${cleanDest}
-- Duration: ${days || "3-4 days"}
-- Budget Style: ${budget || "Budget / Backpacker"}
-- Vibe: ${vibe || "Offbeat & No Crowds"}
+    // 2. Try OpenRouter first, then Gemini; retry once if dayPlan count mismatches
+    let guide = await runGuideGeneration(
+      buildPrompt(cleanDest, dayCount, budgetLabel, vibeLabel, false)
+    );
 
-Return ONLY a valid JSON object with this exact structure:
-{
-  "destination": "City/Region, State/Country",
-  "summary": "2-sentence overview tailored to the vibe.",
-  "bestTime": "Best months to visit and seasonal note",
-  "crowdLevel": "Low / Moderate / High + brief tip on avoiding crowds",
-  "mustVisit": ["Place 1 - short reason", "Place 2 - short reason", "Place 3 - short reason"],
-  "offbeatSpots": ["Hidden spot 1 - why it's special", "Hidden spot 2 - why it's special"],
-  "localFood": ["Dish 1 - taste & where to try", "Dish 2 - taste & where to try"],
-  "worthItBuys": ["Item 1 - approx price", "Item 2 - approx price"],
-  "howToReach": "Practical routes (train/bus/flight) with approximate fares",
-  "dayPlan": [
-    { "day": "Day 1", "plan": "Concise, realistic itinerary" },
-    { "day": "Day 2", "plan": "Concise, realistic itinerary" }
-  ]
-}`;
-
-    // 3. Try OpenRouter first, then fall back to Gemini
-    let rawText = await generateWithOpenRouter(prompt);
-    let guide = null;
-
-    if (rawText) {
-      try {
-        guide = parseGuideJson(rawText);
-      } catch (err) {
-        console.warn("OpenRouter returned invalid JSON, falling back to Gemini...");
+    if (
+      guide &&
+      (!Array.isArray(guide.dayPlan) || guide.dayPlan.length !== dayCount)
+    ) {
+      const retryGuide = await runGuideGeneration(
+        buildPrompt(cleanDest, dayCount, budgetLabel, vibeLabel, true)
+      );
+      if (retryGuide) {
+        guide = retryGuide;
       }
     }
 
-    if (!guide) {
-      rawText = await generateWithGemini(prompt);
-      if (rawText) {
-        guide = parseGuideJson(rawText);
-      }
-    }
-
-    // 4. Fallback to older cached guide if both providers are unavailable
+    // 3. Fallback to older cached guide if both providers are unavailable
     if (!guide) {
       if (cacheRes.data) {
+        const staleGuide = normalizeDayPlan(
+          (cacheRes.data.guide || {}) as GuidePayload,
+          dayCount,
+          cleanDest,
+          vibeLabel
+        );
         return NextResponse.json({
-          guide: cacheRes.data.guide,
+          guide: staleGuide,
           sources: cacheRes.data.sources || [],
           weather,
           communityNotes,
@@ -184,16 +277,23 @@ Return ONLY a valid JSON object with this exact structure:
       );
     }
 
+    const normalizedGuide = normalizeDayPlan(
+      guide,
+      dayCount,
+      cleanDest,
+      vibeLabel
+    );
+
     await supabase.from("cached_guides").upsert({
       cache_key: cacheKey,
       destination: cleanDest,
-      guide,
+      guide: normalizedGuide,
       sources: [],
       updated_at: new Date().toISOString(),
     });
 
     return NextResponse.json({
-      guide,
+      guide: normalizedGuide,
       sources: [],
       weather,
       communityNotes,
