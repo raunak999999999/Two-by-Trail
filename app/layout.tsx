@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Playfair_Display, DM_Sans, Space_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -36,7 +37,20 @@ export default function RootLayout({
       lang="en"
       className={`${playfair.variable} ${dmSans.variable} ${spaceMono.variable}`}
     >
-      <body className={`${dmSans.className} antialiased`}>{children}</body>
+      <body className={`${dmSans.className} antialiased min-h-screen flex flex-col`}>
+        <div className="flex-1">{children}</div>
+        <footer className="border-t border-neutral-200 py-6 text-center text-xs text-neutral-500">
+          <span>&copy; {new Date().getFullYear()} Two by Trail</span>
+          <span className="mx-2">&middot;</span>
+          <Link href="/privacy" className="hover:text-neutral-900">
+            Privacy
+          </Link>
+          <span className="mx-2">&middot;</span>
+          <Link href="/terms" className="hover:text-neutral-900">
+            Terms
+          </Link>
+        </footer>
+      </body>
     </html>
   );
 }
