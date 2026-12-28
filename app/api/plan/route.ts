@@ -84,7 +84,6 @@ async function fetchLiveWeather(cleanDest: string): Promise<WeatherInfo | null> 
     let lat: number | null = null;
     let lon: number | null = null;
 
-    // 1. Try Open-Meteo geocoding first (full string, then before any comma)
     const queries = [cleanDest];
     const shortName = cleanDest.split(",")[0]?.trim();
     if (shortName && shortName !== cleanDest) {
@@ -108,7 +107,6 @@ async function fetchLiveWeather(cleanDest: string): Promise<WeatherInfo | null> 
       }
     }
 
-    // 2. Fallback to OpenStreetMap Nominatim (valleys, regions, & offbeat spots)
     if (lat === null || lon === null) {
       const nomRes = await fetch(
         `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
@@ -129,7 +127,6 @@ async function fetchLiveWeather(cleanDest: string): Promise<WeatherInfo | null> 
 
     if (lat === null || lon === null) return null;
 
-    // 3. Fetch current weather from Open-Meteo using those coordinates
     const wxRes = await fetch(
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m,weather_code&timezone=auto`
     );
@@ -239,7 +236,6 @@ export async function POST(req: Request) {
       budgetLabel
     )}|${norm(vibeLabel)}`;
 
-    // Fetch live weather in parallel with cache lookup
     const [cacheRes, weather] = await Promise.all([
       supabase
         .from("cached_guides")
@@ -248,6 +244,10 @@ export async function POST(req: Request) {
         .maybeSingle(),
       fetchLiveWeather(cleanDest),
     ]);
+
+    if (cacheRes.error) {
+      console.error("cached_guides select failed:", cacheRes.error);
+    }
 
     if (cacheRes.data?.guide) {
       return NextResponse.json({
@@ -259,7 +259,6 @@ export async function POST(req: Request) {
       });
     }
 
-    // 2. Check curated Supabase destinations + spots
     const destRes = await supabase
       .from("destinations")
       .select("*")
@@ -318,7 +317,6 @@ export async function POST(req: Request) {
       };
       sources = ["Two by Trail Curated DB"];
     } else {
-      // 3. Fallback for un-seeded destinations (no AI)
       const pub = await fetchPublicSummary(cleanDest);
       const mustVisit = [
         `Old town / central heritage stretch of ${cleanDest} — best walked before 9 AM.`,
@@ -361,8 +359,7 @@ export async function POST(req: Request) {
       sources = ["Wikipedia", "OpenStreetMap"];
     }
 
-    // 4. Save to cached_guides
-    await supabase.from("cached_guides").upsert(
+    const { error: upsertError } = await supabase.from("cached_guides").upsert(
       {
         cache_key: cacheKey,
         destination: cleanDest,
@@ -373,12 +370,18 @@ export async function POST(req: Request) {
       { onConflict: "cache_key" }
     );
 
+    if (upsertError) {
+      console.error("cached_guides upsert failed:", upsertError);
+    }
+
     return NextResponse.json({
       guide,
       sources,
       weather,
       fromCache: false,
       cacheKey,
+      cacheSaved: !upsertError,
+      cacheError: upsertError ? upsertError.message : null,
     });
   } catch (err) {
     console.error("Non-AI plan API error:", err);
