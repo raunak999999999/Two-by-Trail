@@ -9,6 +9,7 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,9 +21,10 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
 
     if (isSignUp) {
       const { data, error: signUpError } = await supabase.auth.signUp({
-        email,
+        email: email.trim(),
         password,
         options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/`,
           data: { name: name.trim() || "Explorer" },
         },
       });
@@ -30,6 +32,12 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
       if (signUpError) {
         setError(signUpError.message);
       } else if (data.user) {
+        // If Supabase still returned a session despite Confirm email, clear it
+        if (data.session) {
+          await supabase.auth.signOut();
+        }
+
+        // Best-effort profile upsert (may fail until confirmed if RLS requires auth)
         await supabase.from("profiles").upsert({
           id: data.user.id,
           name: name.trim() || "Explorer",
@@ -39,13 +47,14 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
           upcoming: "",
           covered: [],
         });
+
         setMessage(
-          "Account created! Check your email to confirm (or sign in directly if email confirmation is off)."
+          "Account created! Check your email and click the confirmation link before signing in."
         );
       }
     } else {
       const { error: signInError } = await supabase.auth.signInWithPassword({
-        email,
+        email: email.trim(),
         password,
       });
 
@@ -55,6 +64,31 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
     }
 
     setLoading(false);
+  };
+
+  const handleForgotPassword = async () => {
+    setError(null);
+    setMessage(null);
+
+    if (!email.trim()) {
+      setError("Enter your email address above first, then click Forgot password.");
+      return;
+    }
+
+    setResetLoading(true);
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+      email.trim(),
+      {
+        redirectTo: `${window.location.origin}/auth/callback?next=/auth/reset-password`,
+      }
+    );
+    setResetLoading(false);
+
+    if (resetError) {
+      setError(resetError.message);
+    } else {
+      setMessage("Password reset link sent! Check your inbox and spam folder.");
+    }
   };
 
   const cardClass = darkMode
@@ -95,14 +129,24 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          autoComplete="on"
+          className="space-y-4"
+        >
           {isSignUp && (
             <div>
-              <label className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider text-[#C9A24D] mb-1.5">
+              <label
+                htmlFor="auth-name"
+                className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider text-[#C9A24D] mb-1.5"
+              >
                 Your Name
               </label>
               <input
+                id="auth-name"
+                name="name"
                 type="text"
+                autoComplete="name"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -113,11 +157,17 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
           )}
 
           <div>
-            <label className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider text-[#C9A24D] mb-1.5">
+            <label
+              htmlFor="auth-email"
+              className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider text-[#C9A24D] mb-1.5"
+            >
               Email
             </label>
             <input
+              id="auth-email"
+              name="email"
               type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -127,11 +177,29 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
           </div>
 
           <div>
-            <label className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider text-[#C9A24D] mb-1.5">
-              Password
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="auth-password"
+                className="block font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider text-[#C9A24D]"
+              >
+                Password
+              </label>
+              {!isSignUp && (
+                <button
+                  type="button"
+                  onClick={handleForgotPassword}
+                  disabled={loading || resetLoading}
+                  className="text-[11px] text-[#C9A24D] hover:underline disabled:opacity-50"
+                >
+                  {resetLoading ? "Sending..." : "Forgot password?"}
+                </button>
+              )}
+            </div>
             <input
+              id="auth-password"
+              name="password"
               type="password"
+              autoComplete={isSignUp ? "new-password" : "current-password"}
               required
               minLength={6}
               value={password}
@@ -155,7 +223,7 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || resetLoading}
             className="w-full py-2.5 rounded-full text-sm font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition disabled:opacity-50"
           >
             {loading
