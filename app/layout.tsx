@@ -23,9 +23,28 @@ const spaceMono = Space_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Two by Trail — Plan the Destination That Matches Your Vibe",
+  metadataBase: new URL("https://two-by-trail.vercel.app"),
+  title: {
+    default: "Two by Trail — Plan the Destination That Matches Your Vibe",
+    template: "%s | Two by Trail",
+  },
   description:
     "Verified offbeat travel guides, smart trip planning, and vibe-matched travel crews for independent explorers.",
+  openGraph: {
+    title: "Two by Trail — Plan the Destination That Matches Your Vibe",
+    description:
+      "Daily offbeat field dispatches, verified travel guides, and vibe-matched crews for independent explorers.",
+    url: "https://two-by-trail.vercel.app",
+    siteName: "Two by Trail",
+    locale: "en_IN",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Two by Trail — Plan the Destination That Matches Your Vibe",
+    description:
+      "Daily offbeat field dispatches, verified travel guides, and vibe-matched crews for independent explorers.",
+  },
 };
 
 export default function RootLayout({
