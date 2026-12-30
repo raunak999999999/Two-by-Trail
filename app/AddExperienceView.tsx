@@ -2,18 +2,17 @@
 
 import { useState } from "react";
 import { supabase } from "./supabaseClient";
-import type { FieldStory } from "./StoryOfTheDayView";
+import type { WeeklyStory } from "@/lib/weeklyStories";
 
 const MAX_PHOTOS = 3;
 
-const STORY_VIBES = [
-  "Offbeat Places",
-  "Nature Trails",
-  "No Crowds",
+const STORY_VIBES: WeeklyStory["vibe"][] = [
   "Slow Travel",
+  "No Crowds",
   "Train Journeys",
-  "Local Food",
-  "Mountain Treks",
+  "Mountain Trails",
+  "Coastal Calm",
+  "Local Culture",
 ];
 
 type SubmittedSpot = {
@@ -35,7 +34,7 @@ export default function AddExperienceView({
   onGoToStories,
 }: {
   darkMode: boolean;
-  onPublishStory: (story: FieldStory) => void;
+  onPublishStory: (story: WeeklyStory) => void;
   onGoToStories: () => void;
 }) {
   const [entryType, setEntryType] = useState<"story" | "spot">("story");
@@ -45,7 +44,7 @@ export default function AddExperienceView({
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");
   const [location, setLocation] = useState("");
-  const [vibe, setVibe] = useState("Offbeat Places");
+  const [vibe, setVibe] = useState<WeeklyStory["vibe"]>("Slow Travel");
   const [body, setBody] = useState("");
   const [storyPhotos, setStoryPhotos] = useState<string[]>([]);
   const [uploadingStoryPhotos, setUploadingStoryPhotos] = useState(false);
@@ -141,8 +140,14 @@ export default function AddExperienceView({
     const wordCount = body.trim().split(/\s+/).length;
     const readMins = Math.max(1, Math.ceil(wordCount / 180));
 
-    const newStory: FieldStory & { photos?: string[] } = {
+    const newStory: WeeklyStory & {
+      author?: string;
+      date?: string;
+      likes?: number;
+      photos?: string[];
+    } = {
       id: `story-${Date.now()}`,
+      weekNumber: 0,
       title: title.trim(),
       author: author.trim() || "Explorer",
       location: location.trim() || "On the Trail",
@@ -161,7 +166,7 @@ export default function AddExperienceView({
     setBody("");
     setStoryPhotos([]);
     setStoryPhotoError(null);
-    setSuccessMsg("Your field story is now live in Story of the Day!");
+    setSuccessMsg("Your field story is now live in Story of the Week!");
   };
 
   const handleSpotSubmit = (e: React.FormEvent) => {
@@ -337,7 +342,7 @@ export default function AddExperienceView({
               onClick={onGoToStories}
               className="text-xs font-semibold text-[#C9A24D] hover:underline shrink-0"
             >
-              Read in Story of the Day →
+              Read in Story of the Week →
             </button>
           )}
         </div>
@@ -398,7 +403,9 @@ export default function AddExperienceView({
               </label>
               <select
                 value={vibe}
-                onChange={(e) => setVibe(e.target.value)}
+                onChange={(e) =>
+                  setVibe(e.target.value as WeeklyStory["vibe"])
+                }
                 className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
               >
                 {STORY_VIBES.map((v) => (
