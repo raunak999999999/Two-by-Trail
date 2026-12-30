@@ -10,6 +10,7 @@ import OffbeatPlacesView from "./OffbeatPlacesView";
 import StoryOfTheDayView from "./StoryOfTheDayView";
 import {
   getVisibleWeeklyStories,
+  WEEKLY_STORIES,
   type WeeklyStory,
 } from "@/lib/weeklyStories";
 import AddExperienceView from "./AddExperienceView";
@@ -38,7 +39,17 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState("Dashboard");
   const [darkMode, setDarkMode] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
-  const { current: featuredStory } = getVisibleWeeklyStories();
+  const [featuredStory, setFeaturedStory] = useState<WeeklyStory>(
+    WEEKLY_STORIES[0]
+  );
+
+  useEffect(() => {
+    const resolvedCurrent = getVisibleWeeklyStories(Date.now()).current;
+    const timer = window.setTimeout(() => {
+      setFeaturedStory(resolvedCurrent);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {

@@ -1,13 +1,35 @@
 "use client";
 
-import { useState } from "react";
-import { getVisibleWeeklyStories, WeeklyStory } from "@/lib/weeklyStories";
+import { useEffect, useState } from "react";
+import {
+  getVisibleWeeklyStories,
+  WEEKLY_STORIES,
+  type WeeklyStory,
+} from "@/lib/weeklyStories";
 
 export default function StoryOfTheWeekView() {
-  const { current, previous } = getVisibleWeeklyStories();
-  const [selectedStory, setSelectedStory] = useState<WeeklyStory>(current);
+  const [visibleStories, setVisibleStories] = useState<{
+    current: WeeklyStory;
+    previous: WeeklyStory[];
+  }>({
+    current: WEEKLY_STORIES[0],
+    previous: [],
+  });
+  const [selectedStory, setSelectedStory] = useState<WeeklyStory>(
+    WEEKLY_STORIES[0]
+  );
   const [showArchive, setShowArchive] = useState(false);
 
+  useEffect(() => {
+    const resolved = getVisibleWeeklyStories(Date.now());
+    const timer = window.setTimeout(() => {
+      setVisibleStories(resolved);
+      setSelectedStory(resolved.current);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const { current, previous } = visibleStories;
   const isViewingCurrent = selectedStory.id === current.id;
 
   return (

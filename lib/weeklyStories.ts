@@ -19,16 +19,18 @@ export type WeeklyStory = {
 // Adjust to the Monday you want your rotation to start.
 export const START_DATE_IST = "2026-12-28";
 
-export function getCurrentWeekIndex(): number {
+export function getCurrentWeekIndex(nowMs?: number): number {
+  if (typeof nowMs !== "number") {
+    return 0; // Safe static fallback during Next.js prerender
+  }
   const start = new Date(`${START_DATE_IST}T00:00:00+05:30`).getTime();
-  const now = Date.now();
-  const diffDays = Math.floor((now - start) / (1000 * 60 * 60 * 24));
+  const diffDays = Math.floor((nowMs - start) / (1000 * 60 * 60 * 24));
   const rawWeek = Math.max(0, Math.floor(diffDays / 7));
   return Math.min(rawWeek, WEEKLY_STORIES.length - 1);
 }
 
-export function getVisibleWeeklyStories() {
-  const currentIndex = getCurrentWeekIndex();
+export function getVisibleWeeklyStories(nowMs?: number) {
+  const currentIndex = getCurrentWeekIndex(nowMs);
   return {
     current: WEEKLY_STORIES[currentIndex],
     previous: WEEKLY_STORIES.slice(0, currentIndex).reverse(), // newest previous week first
@@ -95,7 +97,8 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "I had planned to cycle straight to two historic satras before lunch, following a neat bullet-point itinerary I'd scribbled on my phone the night before. Instead, I stepped off onto damp sand at 1:15 PM, hungry and sun-warmed, and rented a heavy single-speed bicycle with a loose brass bell for a hundred rupees from a small tin shop beside the landing. The chain clicked faintly with every pedal stroke, and the leather saddle sat an inch too low, but the road ahead was flat, shaded, and nearly empty of motor traffic.",
       "I rode slowly along a raised dirt embankment lined with arching bamboo groves and mirror-still ponds carpeted with floating green leaves. Now and then a wooden canoe sat tethered to a half-rotten stake while ducks paddled lazily around the bow. By the time I rolled past a quiet weaving village where wooden looms clacked softly behind open bamboo verandas, the afternoon sun sat low enough to gild the cotton threads stretched across the courtyard. I stopped at a tiny roadside stall for a plate of hot rice, lentil dal, and crisp fried pumpkin for fifty rupees, watching the shadows lengthen across the red earth. The river had stolen nearly two hours from my schedule and handed back the only pace the island actually respects.",
     ],
-  }, {
+  },
+  {
     id: "week-04-patalkot-fog-descent",
     weekNumber: 4,
     title: "Twelve Hundred Feet Down Into Silence",
@@ -154,7 +157,8 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "I had originally planned to get off at Araku station itself, grab a shared auto to the main town market, and hunt down a quick plate of bamboo chicken near the crowded stalls. Instead, on a sudden impulse as the train slowed into a quiet village halt called Padmapuram, I slung my pack over one shoulder and stepped down onto the gravel before the whistle could blow again. The stationmaster blinked mildly from his small whitewashed doorway, waved me toward a narrow red-dirt track cutting between silver oaks, and went straight back to reading his newspaper.",
       "For two hours I walked aimlessly down that soft red lane without meeting a single tourist vehicle. Cicadas buzzed steadily from the canopy overhead, drying coffee beans rattled softly on dark blue tarpaulins spread across courtyard walls, and the afternoon sun slanted gently through the branches without ever feeling heavy. When I finally reached a small roadside tea hut and sat on a splintered wooden bench with a hot tumbler of ginger tea for ten rupees, my shirt cuffs were faintly smudged with tunnel soot and my palms still smelled of roasted corn and lime. Sometimes the best seat on a scenic train isn't behind spotless glass at all—it's the one that lets the hills blow straight through your sleeves.",
     ],
-  },{
+  },
+  {
     id: "week-07-ziro-monsoon-evening",
     weekNumber: 7,
     title: "Bamboo Fences and the Wrong Fork to Hong",
@@ -213,7 +217,8 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "I walked slowly along the muddy perimeter loop for nearly an hour without crossing paths with another hiker. Now and then the mist tore open just enough to reveal a bright flash of red rhododendron blossoms clinging stubbornly to a gnarled branch overhanging a shallow mountain stream. The water ran icy and clear over smooth dark pebbles, tasting faintly metallic when I cupped a quick palm to rinse my dusty wrists. There were no painted distance markers nailed to the bark and no loudspeaker warnings from a forest guard post—just the cool damp stillness of a high ridge doing its quiet work.",
       "By 1:00 PM I climbed slowly back toward Kotagiri bazaar, hungry and pleasantly chilled right through my cotton sweater. At a narrow corner mess where fog drifted lightly through the open wooden doorway, I ordered a steaming banana-leaf meal—hot rice, thin peppery rasam, crisp cabbage poriyal, and a small saucer of tangy mango pickle—for seventy rupees. Looking out through the smeared glass pane toward the quiet slope opposite, I thought briefly of the jammed lake road back in Ooty forty kilometers away. Sometimes all it takes to recover a mountain range is getting off one ridge earlier.",
     ],
-  },{
+  },
+  {
     id: "week-10-spiti-dhankar-wind",
     weekNumber: 10,
     title: "The Crumbling Cliff Above the Confluence",
@@ -271,7 +276,8 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "Inside the narrow creek, the mangrove canopy closed gently overhead, softening the bright afternoon sun into dappled silver across the brown water. The air smelled sharply of wet salt, decaying leaves, and clean sea mud. Now and then a bright kingfisher darted low across the bow in a flash of electric blue, disappearing immediately into the tangled roots before the ripples finished spreading. We saw no tigers, of course—only the delicate, unmistakable silence of a tidal forest that lives entirely on its own clock.",
       "By 4:30 PM the light flattened into pale copper across the wide river as we glided slowly back toward Gosaba jetty. My sandals were crusted grey with dried silt, my forearms stung lightly from salt spray, and the last morning train back toward Kolkata felt like it belonged on another planet. Boarding the return ferry as dusk settled cleanly over the water, I realized missing that first launch hadn't ruined the day at all—it had forced me to stand still long enough to watch the tide itself run the show.",
     ],
-  },{
+  },
+  {
     id: "week-13-chamba-bharmour-trail",
     weekNumber: 13,
     title: "Copper Bells Above the Ravi Gorge",
@@ -330,7 +336,8 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "By noon the plateau heat flattened hard over the valley, turning the stone pavement bright enough to squint against. I walked slowly back out to the shady bus shelter beside the river turnoff, where three farmers sat quietly on a concrete ledge trading news about the monsoon forecast while an old radio crackled faintly from the neighboring tea shop. No tour guides hurried anyone along; no souvenir hawkers trailed behind me down the lane.",
       "When the dusty state bus back toward Badami finally groaned into view around 1:15 PM trailing a thick plume of ochre gravel dust, I climbed aboard with dry chalky sand inside my sandals and a faint smell of warm stone and drying chilies clinging to my sleeves. Looking back through the rear window as the flat plains slipped behind us, the sandstone towers vanished almost effortlessly into the pale midday haze—less like monuments kept alive for visitors, and more like quiet neighbors who have simply stood there long enough to become part of the field.",
     ],
-  },{
+  },
+  {
     id: "week-16-munsiyari-khaliya-ridge",
     weekNumber: 16,
     title: "Frost on the Wire Above Munsiyari",
@@ -383,7 +390,8 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "At a tiny wooden shack where a stove burned continuously on split pine, the owner poured black tea spiked with crushed ginger and handed me a chipped mug without asking how I took it. Two local forestry workers sat on a bench drying wet wool gloves near the flue, trading quiet stories about which culvert had held through last monsoon.",
       "Walking back down as the valley floor caught its first slant of gold, I felt none of the usual checklist urgency. Half the joy of a mountain route is knowing when to stop short of the crowd and let the season set the boundary.",
     ],
-  },{
+  },
+  {
     id: "week-19-tirthan-gushaini-mill",
     weekNumber: 19,
     title: "Flour Dust and the Coldest Crossing",
@@ -442,7 +450,8 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "By 3:30 PM the light slanted warm and low across the forest floor, and cool air began pooling in the shallow limestone depressions along the path. Returning to the main road took barely twenty minutes, where I waited under a tin bus shelter alongside two schoolgirls swinging battered steel lunchboxes until a dusty Jagdalpur bus appeared down the curve.",
       "Back at the small lodge near the town bazaar that evening, scrubbing fine red Bastar earth from beneath my fingernails at the concrete sink, I thought briefly about the tour buses parked nose-to-tail at the main waterfall earlier in the day. Seeing a curtain of falling water is easy enough; sitting quietly under a tamarind tree with a leaf cup of fresh sap while a village trades its week's salt is what actually stays behind in your pockets.",
     ],
-  },{
+  },
+  {
     id: "week-22-viswema-dzukou-steps",
     weekNumber: 22,
     title: "Wet Bamboo Steps Above Viswema",
@@ -501,7 +510,8 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "I stayed under that cool jackfruit shade for nearly an hour watching how differently the two bodies of water handled the same midday wind: the sea churning constantly into white foam and salt haze, the backwater barely rippling behind its protective fringe of reeds. A local town bus rattled softly past once every thirty minutes, kicking up a brief curl of dry leaves before silence slid cleanly back over the bridge.",
       "When I finally hailed a returning auto around 12:30 PM to loop back toward Varkala station, my shirt hung limp with sea breeze and the bottom cuff of my trousers sat speckled with dry white sand. Stepping briefly past the busy cliff turnoff on the way to the platform felt like crossing between two different towns altogether—reminding me once again that seven kilometers on foot is often the simplest border between a postcard and a real coast.",
     ],
-  },{
+  },
+  {
     id: "week-25-koraput-passenger-mist",
     weekNumber: 25,
     title: "Red Earth and the Early Freight Line",
@@ -559,7 +569,8 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "Next morning I woke at 5:30 AM and walked east through the mist toward the plateau edge to watch the sun clear the folded ridges of the Chota Nagpur plateau. Dew clung heavy and cold to every blade of tall grass along the track, soaking my cuffs right up to the shins before the sky even shifted from charcoal to pale peach. At 6:10 AM, sharing the cool gravel ledge with only two sleepy village boys clutching plastic thermoses, I watched a sharp rim of orange lift cleanly out of the misty basin below.",
       "Stopping at a tiny corner kitchen near the bus stand for a plate of hot crisp dhuska and spicy potato curry for forty rupees, I watched the plateau slowly come awake—bicycles rolling smoothly past, brass milk cans clinking gently on the back of a scooter, and pine needles drifting lazily off the high branches into the street. It wasn't dramatic enough for a glossy magazine cover, and it didn't pretend to be; sometimes a quiet plateau simply wins by leaving you alone in the cool air.",
     ],
-  },{
+  },
+  {
     id: "week-28-zanskar-padum-evening",
     weekNumber: 28,
     title: "Barley Dust on the Road to Karsha",
@@ -619,4 +630,4 @@ export const WEEKLY_STORIES: WeeklyStory[] = [
       "Catching the 3:45 PM returning jeep back toward Kalimpong as the dusk clouds settled thick over the pine ridges, I leaned back against the worn vinyl seat with damp cuffs and a notebook full of small unhurried details. Thirty weeks and thirty quiet roads later, the pattern stays stubbornly simple: the best part of traveling across India almost never sits at the center of the postcard—it waits patiently one turn past where everyone else stops.",
     ],
   },
-]
+];
