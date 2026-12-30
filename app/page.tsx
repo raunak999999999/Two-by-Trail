@@ -7,7 +7,7 @@ import AuthView from "./AuthView";
 import ConnectorView from "./ConnectorView";
 import TravelPlannerView from "./TravelPlannerView";
 import OffbeatPlacesView from "./OffbeatPlacesView";
-import StoryOfTheDayView from "./StoryOfTheDayView";
+import StoryOfTheDayView, { type CommunityStory } from "./StoryOfTheDayView";
 import {
   getVisibleWeeklyStories,
   WEEKLY_STORIES,
@@ -42,6 +42,9 @@ export default function Home() {
   const [featuredStory, setFeaturedStory] = useState<WeeklyStory>(
     WEEKLY_STORIES[0]
   );
+  const [communityStories, setCommunityStories] = useState<CommunityStory[]>(
+    []
+  );
 
   useEffect(() => {
     const resolvedCurrent = getVisibleWeeklyStories(Date.now()).current;
@@ -69,6 +72,34 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    async function loadCommunityStories() {
+      const { data, error } = await supabase
+        .from("stories")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (!error && data) {
+        const mapped: CommunityStory[] = data.map((row) => ({
+          id: row.id,
+          weekNumber: 0,
+          title: row.title,
+          author: row.author,
+          authorId: row.author_id,
+          location: row.location,
+          vibe: row.vibe,
+          readTime: row.read_time || "3 min read",
+          date: row.date,
+          excerpt: row.excerpt || "",
+          content: Array.isArray(row.content) ? row.content : [],
+          photos: Array.isArray(row.photos) ? row.photos : [],
+        }));
+        setCommunityStories(mapped);
+      }
+    }
+    loadCommunityStories();
+  }, []);
+
   const requireAuth = (action?: () => void) => {
     if (!user) {
       setShowAuthModal(true);
@@ -91,8 +122,62 @@ export default function Home() {
     setActiveTab("Travel Planner");
   };
 
-  const handlePublishStory = (_newStory: WeeklyStory) => {
+  const handlePublishStory = async (newStory: CommunityStory) => {
+    if (!user) {
+      setShowAuthModal(true);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from("stories")
+      .insert({
+        author_id: user.id,
+        author: newStory.author || user.email?.split("@")[0] || "Explorer",
+        title: newStory.title,
+        location: newStory.location,
+        vibe: newStory.vibe,
+        read_time: newStory.readTime || "3 min read",
+        date: newStory.date || new Date().toLocaleDateString("en-IN"),
+        excerpt: newStory.excerpt || newStory.content[0]?.slice(0, 140) || "",
+        content: newStory.content,
+        photos: newStory.photos || [],
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const savedStory: CommunityStory = {
+        id: data.id,
+        weekNumber: 0,
+        title: data.title,
+        author: data.author,
+        authorId: data.author_id,
+        location: data.location,
+        vibe: data.vibe,
+        readTime: data.read_time || "3 min read",
+        date: data.date,
+        excerpt: data.excerpt || "",
+        content: Array.isArray(data.content) ? data.content : [],
+        photos: Array.isArray(data.photos) ? data.photos : [],
+      };
+      setCommunityStories((prev) => [savedStory, ...prev]);
+    }
+
     setActiveTab("Story of the Week");
+  };
+
+  const handleDeleteStory = async (storyId: string) => {
+    if (!user) return;
+
+    const { error } = await supabase
+      .from("stories")
+      .delete()
+      .eq("id", storyId)
+      .eq("author_id", user.id);
+
+    if (!error) {
+      setCommunityStories((prev) => prev.filter((item) => item.id !== storyId));
+    }
   };
 
   const handleLogout = async () => {
@@ -403,7 +488,15 @@ export default function Home() {
             }
           />
         ) : activeTab === "Story of the Week" ? (
-          <StoryOfTheDayView darkMode={darkMode} />
+          <StoryOfTheDayView
+            darkMode={darkMode}
+            communityStories={communityStories}
+            currentUserId={user?.id}
+            onDeleteStory={handleDeleteStory}
+            onOpenAddExperience={() =>
+              requireAuth(() => setActiveTab("Add Your Experience"))
+            }
+          />
         ) : activeTab === "Add Your Experience" && user ? (
           <AddExperienceView
             darkMode={darkMode}
