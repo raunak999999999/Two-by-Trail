@@ -23,11 +23,24 @@ const ALL_VIBES = [
   "Local Food",
   "Train Journeys",
   "Stargazing",
+  "Solo Friendly",
+  "Budget Backpacking",
+  "Homestays & Hostels",
+  "Spiritual & Calm",
+  "Wildlife & Birding",
+  "Photography & Sunsets",
+  "Heritage & Culture",
+  "Road Trips",
+  "Monsoon Escapes",
+  "Snow & Winter",
+  "Workation",
+  "Eco & Sustainable",
 ];
 
 type Profile = {
   id: string;
   name: string;
+  display_name?: string;
   city: string;
   bio: string;
   interests: string[];
@@ -68,8 +81,10 @@ export default function ConnectorView({
   const [loading, setLoading] = useState(true);
 
   const [myVibes, setMyVibes] = useState<string[]>([]);
+  const [customVibe, setCustomVibe] = useState("");
   const [myUpcoming, setMyUpcoming] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const [chatWith, setChatWith] = useState<Profile | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -157,16 +172,41 @@ export default function ConnectorView({
     );
   };
 
+  const handleAddCustomVibe = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = customVibe.trim();
+    if (!trimmed) return;
+
+    const exists = myVibes.some(
+      (v) => v.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (!exists) {
+      setMyVibes((prev) => [...prev, trimmed]);
+    }
+    setCustomVibe("");
+  };
+
   const saveMyConnectorProfile = async () => {
     setSavingProfile(true);
-    await supabase.from("profiles").upsert({
+    setSaveNotice(null);
+
+    const displayName = user.user_metadata?.name || "Explorer";
+    const { error } = await supabase.from("profiles").upsert({
       id: user.id,
-      name: user.user_metadata?.name || "Explorer",
+      name: displayName,
+      display_name: displayName,
       interests: myVibes,
       upcoming: myUpcoming.trim(),
       email_verified: Boolean(user.email_confirmed_at),
     });
+
     setSavingProfile(false);
+    if (error) {
+      setSaveNotice(`Could not save: ${error.message}`);
+    } else {
+      setSaveNotice("Vibe updated!");
+      setTimeout(() => setSaveNotice(null), 2500);
+    }
   };
 
   const handleSendChatRequest = async (e: React.FormEvent) => {
@@ -224,6 +264,33 @@ export default function ConnectorView({
     }
   };
 
+  const getMatchScore = (person: Profile) => {
+    let score = 0;
+
+    // Shared vibe tags (+20 each)
+    const sharedCount = (person.interests || []).filter((v) =>
+      myVibes.includes(v)
+    ).length;
+    score += sharedCount * 20;
+
+    // Upcoming trip keyword overlap (+40)
+    const myWords = myUpcoming
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 3);
+    const theirTrip = (person.upcoming || "").toLowerCase();
+    if (myWords.some((word) => theirTrip.includes(word))) {
+      score += 40;
+    }
+
+    // Completeness & verification tie-breakers
+    if (person.bio?.trim()) score += 5;
+    if (person.upcoming?.trim()) score += 5;
+    if (person.is_verified || person.email_verified) score += 5;
+
+    return score;
+  };
+
   const cardClass = darkMode
     ? "bg-[#181C1A]/90 border-[#C9A24D]/20"
     : "bg-[#FAF7F0] border-[#065F46]/15 shadow-sm";
@@ -233,7 +300,9 @@ export default function ConnectorView({
     : "bg-white border-[#065F46]/25 focus:border-[#065F46] text-[#18181B]";
 
   const activeRequest = chatWith ? getRequestWith(chatWith.id) : undefined;
-  const visibleProfiles = profiles.filter((p) => !blockedIds.includes(p.id));
+  const visibleProfiles = profiles
+    .filter((p) => !blockedIds.includes(p.id))
+    .sort((a, b) => getMatchScore(b) - getMatchScore(a));
 
   return (
     <div className="relative z-10 w-full max-w-5xl mx-auto text-left">
@@ -255,17 +324,22 @@ export default function ConnectorView({
           <span className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D]">
             Your Travel Vibe &amp; Next Trip
           </span>
-          <button
-            onClick={saveMyConnectorProfile}
-            disabled={savingProfile}
-            className="px-5 py-1.5 rounded-full text-xs font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition"
-          >
-            {savingProfile ? "Saving..." : "Update My Vibe"}
-          </button>
+          <div className="flex items-center gap-3">
+            {saveNotice && (
+              <span className="text-xs text-[#C9A24D]">{saveNotice}</span>
+            )}
+            <button
+              onClick={saveMyConnectorProfile}
+              disabled={savingProfile}
+              className="px-5 py-1.5 rounded-full text-xs font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition"
+            >
+              {savingProfile ? "Saving..." : "Update My Vibe"}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {ALL_VIBES.map((vibe) => {
+          {Array.from(new Set([...ALL_VIBES, ...myVibes])).map((vibe) => {
             const active = myVibes.includes(vibe);
             return (
               <button
@@ -287,6 +361,23 @@ export default function ConnectorView({
           })}
         </div>
 
+        {/* Add custom vibe manually */}
+        <form onSubmit={handleAddCustomVibe} className="flex gap-2">
+          <input
+            type="text"
+            value={customVibe}
+            onChange={(e) => setCustomVibe(e.target.value)}
+            placeholder="Add your own vibe (e.g., Chai & Books, Cycling...)"
+            className={`flex-1 px-4 py-2 rounded-lg text-sm outline-none border ${inputClass}`}
+          />
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#C9A24D]/40 text-[#C9A24D] hover:bg-[#C9A24D]/10 transition"
+          >
+            + Add
+          </button>
+        </form>
+
         <input
           type="text"
           value={myUpcoming}
@@ -306,7 +397,7 @@ export default function ConnectorView({
               </span>
               <div className="flex items-center gap-2 mt-0.5">
                 <h3 className="font-[family-name:var(--font-playfair)] text-xl font-semibold">
-                  {chatWith.name || "Explorer"}
+                  {chatWith.name || chatWith.display_name || "Explorer"}
                 </h3>
                 <VerifiedBadge
                   isVerified={chatWith.is_verified}
@@ -342,14 +433,14 @@ export default function ConnectorView({
             <form onSubmit={handleSendChatRequest} className="space-y-3">
               <p className="text-xs opacity-75">
                 Send a short intro request. Full messaging unlocks once{" "}
-                {chatWith.name || "this explorer"} accepts.
+                {chatWith.name || chatWith.display_name || "this explorer"} accepts.
               </p>
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={introDraft}
                   onChange={(e) => setIntroDraft(e.target.value)}
-                  placeholder={`Introduce yourself to ${chatWith.name || "Explorer"}...`}
+                  placeholder={`Introduce yourself to ${chatWith.name || chatWith.display_name || "Explorer"}...`}
                   className={`flex-1 px-4 py-2 rounded-full text-sm outline-none border ${inputClass}`}
                 />
                 <button
@@ -369,12 +460,14 @@ export default function ConnectorView({
           {activeRequest?.status === "pending" &&
             (activeRequest.sender_id === user.id ? (
               <p className="text-xs opacity-75 py-2">
-                Request sent — waiting for {chatWith.name || "this explorer"} to accept.
+                Request sent — waiting for {chatWith.name || chatWith.display_name || "this explorer"} to accept.
               </p>
             ) : (
               <div className="space-y-3 py-2">
                 <p className="text-sm">
-                  <span className="font-semibold">{chatWith.name || "Explorer"}</span>{" "}
+                  <span className="font-semibold">
+                    {chatWith.name || chatWith.display_name || "Explorer"}
+                  </span>{" "}
                   wants to connect:
                 </p>
                 {activeRequest.intro_message && (
@@ -444,7 +537,7 @@ export default function ConnectorView({
                   type="text"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder={`Message ${chatWith.name || "Explorer"}...`}
+                  placeholder={`Message ${chatWith.name || chatWith.display_name || "Explorer"}...`}
                   className={`flex-1 px-4 py-2 rounded-full text-sm outline-none border ${inputClass}`}
                 />
                 <button
@@ -471,24 +564,25 @@ export default function ConnectorView({
             No other explorers have signed up yet
           </h2>
           <p className="text-sm opacity-70 max-w-md mx-auto">
-            All fake profiles have been removed. Try creating a second account in an Incognito tab to test live matching and messaging!
+            You&apos;re one of the first explorers here. Share your travel vibe and check back soon as more travelers join the trail.
           </p>
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-5">
           {visibleProfiles.map((person) => {
+            const personName = person.name || person.display_name || "Explorer";
             const shared = (person.interests || []).filter((v) =>
               myVibes.includes(v)
             );
             const req = getRequestWith(person.id);
             const buttonLabel =
               req?.status === "accepted"
-                ? `Message ${person.name || "Explorer"}`
+                ? `Message ${personName}`
                 : req?.status === "pending"
                 ? req.sender_id === user.id
                   ? "Request Pending..."
                   : "Review Request"
-                : `Connect with ${person.name || "Explorer"}`;
+                : `Connect with ${personName}`;
 
             return (
               <div
@@ -500,7 +594,7 @@ export default function ConnectorView({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-[family-name:var(--font-playfair)] text-xl font-semibold">
-                          {person.name || "Explorer"}
+                          {personName}
                         </h3>
                         <VerifiedBadge
                           isVerified={person.is_verified}
@@ -560,4 +654,5 @@ export default function ConnectorView({
         </div>
       )}
     </div>
-  )}
+  );
+}
