@@ -46,6 +46,7 @@ type Profile = {
   interests: string[];
   upcoming: string;
   covered: string[];
+  avatar_url?: string | null;
   is_verified?: boolean;
   email_verified?: boolean;
   is_hidden?: boolean;
@@ -391,18 +392,35 @@ export default function ConnectorView({
       {chatWith && (
         <div className={`p-6 rounded-xl border mb-8 ${cardClass}`}>
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-[#C9A24D]/15">
-            <div>
-              <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D]">
-                Direct Message
-              </span>
-              <div className="flex items-center gap-2 mt-0.5">
-                <h3 className="font-[family-name:var(--font-playfair)] text-xl font-semibold">
-                  {chatWith.name || chatWith.display_name || "Explorer"}
-                </h3>
-                <VerifiedBadge
-                  isVerified={chatWith.is_verified}
-                  emailVerified={chatWith.email_verified}
-                />
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full overflow-hidden border border-[#C9A24D]/35 bg-[#065F46]/30 flex items-center justify-center shrink-0">
+                {chatWith.avatar_url ? (
+                  <img
+                    src={chatWith.avatar_url}
+                    alt={chatWith.name || chatWith.display_name || "Explorer"}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="font-[family-name:var(--font-playfair)] text-sm font-semibold text-[#C9A24D]">
+                    {(chatWith.name || chatWith.display_name || "E")
+                      .charAt(0)
+                      .toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <div>
+                <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-widest text-[#C9A24D]">
+                  Direct Message
+                </span>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <h3 className="font-[family-name:var(--font-playfair)] text-xl font-semibold">
+                    {chatWith.name || chatWith.display_name || "Explorer"}
+                  </h3>
+                  <VerifiedBadge
+                    isVerified={chatWith.is_verified}
+                    emailVerified={chatWith.email_verified}
+                  />
+                </div>
               </div>
             </div>
 
@@ -591,20 +609,37 @@ export default function ConnectorView({
               >
                 <div>
                   <div className="flex items-start justify-between gap-2 mb-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-[family-name:var(--font-playfair)] text-xl font-semibold">
-                          {personName}
-                        </h3>
-                        <VerifiedBadge
-                          isVerified={person.is_verified}
-                          emailVerified={person.email_verified}
-                        />
+                    <div className="flex items-center gap-3">
+                      <div className="w-11 h-11 rounded-full overflow-hidden border border-[#C9A24D]/35 bg-[#065F46]/30 flex items-center justify-center shrink-0">
+                        {person.avatar_url ? (
+                          <img
+                            src={person.avatar_url}
+                            alt={personName}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span className="font-[family-name:var(--font-playfair)] text-base font-semibold text-[#C9A24D]">
+                            {personName.charAt(0).toUpperCase()}
+                          </span>
+                        )}
                       </div>
-                      {person.city && (
-                        <p className="text-xs opacity-65">{person.city}</p>
-                      )}
+
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-[family-name:var(--font-playfair)] text-xl font-semibold">
+                            {personName}
+                          </h3>
+                          <VerifiedBadge
+                            isVerified={person.is_verified}
+                            emailVerified={person.email_verified}
+                          />
+                        </div>
+                        {person.city && (
+                          <p className="text-xs opacity-65">{person.city}</p>
+                        )}
+                      </div>
                     </div>
+
                     {shared.length > 0 && (
                       <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase px-2.5 py-1 rounded-full bg-[#065F46]/35 text-[#C9A24D] border border-[#C9A24D]/35">
                         {shared.length} Shared Vibe{shared.length > 1 ? "s" : ""}

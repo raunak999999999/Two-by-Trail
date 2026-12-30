@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { supabase } from "./supabaseClient";
 import type { FieldStory } from "./StoryOfTheDayView";
+
+const MAX_PHOTOS = 3;
 
 const STORY_VIBES = [
   "Offbeat Places",
@@ -23,6 +26,7 @@ type SubmittedSpot = {
   worthItBuy: string;
   howToReachAndFare: string;
   notes: string;
+  photos?: string[];
 };
 
 export default function AddExperienceView({
@@ -43,6 +47,9 @@ export default function AddExperienceView({
   const [location, setLocation] = useState("");
   const [vibe, setVibe] = useState("Offbeat Places");
   const [body, setBody] = useState("");
+  const [storyPhotos, setStoryPhotos] = useState<string[]>([]);
+  const [uploadingStoryPhotos, setUploadingStoryPhotos] = useState(false);
+  const [storyPhotoError, setStoryPhotoError] = useState<string | null>(null);
 
   // Offbeat Spot / Tip Form State
   const [placeName, setPlaceName] = useState("");
@@ -53,7 +60,74 @@ export default function AddExperienceView({
   const [worthItBuy, setWorthItBuy] = useState("");
   const [howToReachAndFare, setHowToReachAndFare] = useState("");
   const [spotNotes, setSpotNotes] = useState("");
+  const [spotPhotos, setSpotPhotos] = useState<string[]>([]);
+  const [uploadingSpotPhotos, setUploadingSpotPhotos] = useState(false);
+  const [spotPhotoError, setSpotPhotoError] = useState<string | null>(null);
   const [submittedSpots, setSubmittedSpots] = useState<SubmittedSpot[]>([]);
+
+  // Shared upload helper for up to 3 photos
+  const uploadPhotos = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    currentPhotos: string[],
+    setPhotos: React.Dispatch<React.SetStateAction<string[]>>,
+    setUploading: React.Dispatch<React.SetStateAction<boolean>>,
+    setError: React.Dispatch<React.SetStateAction<string | null>>
+  ) => {
+    const selectedFiles = Array.from(e.target.files || []);
+    if (selectedFiles.length === 0) return;
+
+    setError(null);
+    const remainingSlots = MAX_PHOTOS - currentPhotos.length;
+    if (remainingSlots <= 0) {
+      setError(`You can add up to ${MAX_PHOTOS} photos.`);
+      e.target.value = "";
+      return;
+    }
+
+    const filesToUpload = selectedFiles.slice(0, remainingSlots);
+    if (selectedFiles.length > remainingSlots) {
+      setError(
+        `Only ${remainingSlots} more photo${remainingSlots > 1 ? "s" : ""} allowed (max ${MAX_PHOTOS}).`
+      );
+    }
+
+    setUploading(true);
+    const { data: userData } = await supabase.auth.getUser();
+    const folder = userData.user?.id || "community";
+    const uploadedUrls: string[] = [];
+
+    for (const file of filesToUpload) {
+      if (!file.type.startsWith("image/")) continue;
+      if (file.size > 5 * 1024 * 1024) {
+        setError("Skipped one or more images over 5 MB.");
+        continue;
+      }
+
+      const ext = file.name.split(".").pop() || "jpg";
+      const filePath = `${folder}/${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}.${ext}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("experience-photos")
+        .upload(filePath, file);
+
+      if (uploadError) {
+        setError(`Upload failed: ${uploadError.message}`);
+        continue;
+      }
+
+      const { data } = supabase.storage
+        .from("experience-photos")
+        .getPublicUrl(filePath);
+
+      uploadedUrls.push(data.publicUrl);
+    }
+
+    setPhotos((prev) => [...prev, ...uploadedUrls].slice(0, MAX_PHOTOS));
+    setUploading(false);
+    e.target.value = "";
+  };
 
   const handleStorySubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,7 +141,7 @@ export default function AddExperienceView({
     const wordCount = body.trim().split(/\s+/).length;
     const readMins = Math.max(1, Math.ceil(wordCount / 180));
 
-    const newStory: FieldStory = {
+    const newStory: FieldStory & { photos?: string[] } = {
       id: `story-${Date.now()}`,
       title: title.trim(),
       author: author.trim() || "Explorer",
@@ -78,12 +152,15 @@ export default function AddExperienceView({
       excerpt: paragraphs[0]?.slice(0, 140) || title.trim(),
       content: paragraphs.length > 0 ? paragraphs : [body.trim()],
       likes: 1,
+      photos: storyPhotos,
     };
 
     onPublishStory(newStory);
     setTitle("");
     setLocation("");
     setBody("");
+    setStoryPhotos([]);
+    setStoryPhotoError(null);
     setSuccessMsg("Your field story is now live in Story of the Day!");
   };
 
@@ -101,6 +178,7 @@ export default function AddExperienceView({
       worthItBuy: worthItBuy.trim(),
       howToReachAndFare: howToReachAndFare.trim(),
       notes: spotNotes.trim(),
+      photos: spotPhotos,
     };
 
     setSubmittedSpots((prev) => [newSpot, ...prev]);
@@ -111,6 +189,8 @@ export default function AddExperienceView({
     setWorthItBuy("");
     setHowToReachAndFare("");
     setSpotNotes("");
+    setSpotPhotos([]);
+    setSpotPhotoError(null);
     setSuccessMsg(
       `Thanks! "${newSpot.placeName}" has been logged — once Supabase is connected, community spots will publish straight to Offbeat Places & Travel Planner.`
     );
@@ -124,6 +204,79 @@ export default function AddExperienceView({
     ? "bg-[#141716] border-[#C9A24D]/30 focus:border-[#C9A24D] text-[#F5F0E6]"
     : "bg-white border-[#065F46]/25 focus:border-[#065F46] text-[#18181B]";
 
+  const renderPhotoPicker = (
+    photos: string[],
+    setPhotos: React.Dispatch<React.SetStateAction<string[]>>,
+    uploading: boolean,
+    setUploading: React.Dispatch<React.SetStateAction<boolean>>,
+    error: string | null,
+    setError: React.Dispatch<React.SetStateAction<string | null>>
+  ) => {
+    const atLimit = photos.length >= MAX_PHOTOS;
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <label
+            className={`inline-block px-4 py-2 rounded-full text-xs font-semibold border transition ${
+              atLimit || uploading
+                ? "border-[#C9A24D]/20 opacity-50 cursor-not-allowed"
+                : "border-[#C9A24D]/40 text-[#C9A24D] hover:bg-[#C9A24D]/10 cursor-pointer"
+            }`}
+          >
+            {uploading
+              ? "Uploading..."
+              : atLimit
+              ? "3 / 3 Photos Added"
+              : "+ Add Photos (Max 3)"}
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              disabled={uploading || atLimit}
+              onChange={(e) =>
+                uploadPhotos(e, photos, setPhotos, setUploading, setError)
+              }
+              className="hidden"
+            />
+          </label>
+          <span className="text-xs opacity-60">
+            {photos.length}/{MAX_PHOTOS} optional · JPG, PNG or WebP (max 5 MB each)
+          </span>
+        </div>
+
+        {error && <p className="text-xs text-red-400">{error}</p>}
+
+        {photos.length > 0 && (
+          <div className="grid grid-cols-3 gap-3">
+            {photos.map((url) => (
+              <div
+                key={url}
+                className="relative aspect-square rounded-lg overflow-hidden border border-[#C9A24D]/25"
+              >
+                <img
+                  src={url}
+                  alt="Preview"
+                  className="w-full h-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhotos((prev) => prev.filter((item) => item !== url));
+                    setError(null);
+                  }}
+                  className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white text-xs flex items-center justify-center hover:bg-black"
+                  aria-label="Remove photo"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="relative z-10 w-full max-w-4xl mx-auto text-left">
       {/* Header */}
@@ -135,7 +288,7 @@ export default function AddExperienceView({
           Leave Notes for the Next Explorer
         </h1>
         <p className="text-sm opacity-70 mt-1.5">
-          Share a real travel story or log a hidden place with honest fares, local food notes, and crowd updates.
+          Share a real travel story or log a hidden place with honest fares, local food notes, crowd updates, and up to 3 photos.
         </p>
       </div>
 
@@ -271,9 +424,20 @@ export default function AddExperienceView({
             />
           </div>
 
+          {/* Story Photos (Max 3) */}
+          {renderPhotoPicker(
+            storyPhotos,
+            setStoryPhotos,
+            uploadingStoryPhotos,
+            setUploadingStoryPhotos,
+            storyPhotoError,
+            setStoryPhotoError
+          )}
+
           <button
             type="submit"
-            className="px-7 py-2.5 rounded-full text-sm font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition"
+            disabled={uploadingStoryPhotos}
+            className="px-7 py-2.5 rounded-full text-sm font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition disabled:opacity-50"
           >
             Publish Field Story
           </button>
@@ -399,9 +563,20 @@ export default function AddExperienceView({
               />
             </div>
 
+            {/* Spot Photos (Max 3) */}
+            {renderPhotoPicker(
+              spotPhotos,
+              setSpotPhotos,
+              uploadingSpotPhotos,
+              setUploadingSpotPhotos,
+              spotPhotoError,
+              setSpotPhotoError
+            )}
+
             <button
               type="submit"
-              className="px-7 py-2.5 rounded-full text-sm font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition"
+              disabled={uploadingSpotPhotos}
+              className="px-7 py-2.5 rounded-full text-sm font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition disabled:opacity-50"
             >
               Submit Offbeat Spot
             </button>
@@ -432,6 +607,24 @@ export default function AddExperienceView({
                       <strong className="text-[#C9A24D]">Reach &amp; Fare:</strong>{" "}
                       {spot.howToReachAndFare}
                     </p>
+                  )}
+                  {spot.photos && spot.photos.length > 0 && (
+                    <div className="grid grid-cols-3 gap-2 mt-3">
+                      {spot.photos.map((url) => (
+                        <a
+                          key={url}
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <img
+                            src={url}
+                            alt={spot.placeName}
+                            className="w-full h-28 object-cover rounded-lg border border-[#C9A24D]/20 hover:opacity-90 transition"
+                          />
+                        </a>
+                      ))}
+                    </div>
                   )}
                 </div>
               ))}

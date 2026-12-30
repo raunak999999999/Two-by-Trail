@@ -21,6 +21,8 @@ export default function SettingsView({
   const [socialUrl, setSocialUrl] = useState("");
   const [covered, setCovered] = useState<string[]>([]);
   const [coveredInput, setCoveredInput] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -30,7 +32,7 @@ export default function SettingsView({
     const loadProfile = async () => {
       const { data } = await supabase
         .from("profiles")
-        .select("name, city, bio, social_url, covered")
+        .select("name, city, bio, social_url, covered, avatar_url")
         .eq("id", user.id)
         .single();
 
@@ -40,10 +42,62 @@ export default function SettingsView({
         setBio(data.bio || "");
         setSocialUrl(data.social_url || "");
         setCovered(Array.isArray(data.covered) ? data.covered : []);
+        setAvatarUrl(data.avatar_url || null);
       }
     };
     loadProfile();
   }, [user]);
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setErrorNotice("Please select a valid image file.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setErrorNotice("Image must be under 2 MB.");
+      return;
+    }
+
+    setUploadingAvatar(true);
+    setErrorNotice(null);
+    setSavedNotice(null);
+
+    const ext = file.name.split(".").pop() || "jpg";
+    const filePath = `${user.id}/avatar.${ext}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from("avatars")
+      .upload(filePath, file, { upsert: true });
+
+    if (uploadError) {
+      setErrorNotice(`Upload failed: ${uploadError.message}`);
+      setUploadingAvatar(false);
+      return;
+    }
+
+    const { data: urlData } = supabase.storage
+      .from("avatars")
+      .getPublicUrl(filePath);
+
+    const freshUrl = `${urlData.publicUrl}?t=${Date.now()}`;
+    setAvatarUrl(freshUrl);
+
+    const { error: dbError } = await supabase
+      .from("profiles")
+      .update({ avatar_url: freshUrl })
+      .eq("id", user.id);
+
+    setUploadingAvatar(false);
+    if (dbError) {
+      setErrorNotice(`Photo uploaded, but could not save to profile: ${dbError.message}`);
+    } else {
+      setSavedNotice("✓ Profile photo updated");
+      setTimeout(() => setSavedNotice(null), 3000);
+    }
+  };
 
   const handleAddCovered = () => {
     const trimmed = coveredInput.trim();
@@ -76,6 +130,7 @@ export default function SettingsView({
       bio: bio.trim(),
       social_url: socialUrl.trim() || null,
       covered,
+      avatar_url: avatarUrl,
     });
 
     setSaving(false);
@@ -133,6 +188,43 @@ export default function SettingsView({
                 {errorNotice}
               </span>
             )}
+          </div>
+
+          {/* Optional Profile Picture */}
+          <div className="flex items-center gap-4 pb-2">
+            <div className="w-16 h-16 rounded-full overflow-hidden border border-[#C9A24D]/40 bg-[#065F46]/30 flex items-center justify-center shrink-0">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt="Profile"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span className="font-[family-name:var(--font-playfair)] text-xl font-semibold text-[#C9A24D]">
+                  {(name || "E").charAt(0).toUpperCase()}
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label className="inline-block px-4 py-1.5 rounded-full text-xs font-semibold border border-[#C9A24D]/40 text-[#C9A24D] hover:bg-[#C9A24D]/10 cursor-pointer transition">
+                {uploadingAvatar
+                  ? "Uploading..."
+                  : avatarUrl
+                  ? "Change Photo"
+                  : "Upload Photo"}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarUpload}
+                  disabled={uploadingAvatar}
+                  className="hidden"
+                />
+              </label>
+              <p className="text-[11px] opacity-60">
+                Optional · JPG, PNG or WebP (max 2 MB)
+              </p>
+            </div>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-4">
