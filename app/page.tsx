@@ -7,10 +7,11 @@ import AuthView from "./AuthView";
 import ConnectorView from "./ConnectorView";
 import TravelPlannerView from "./TravelPlannerView";
 import OffbeatPlacesView from "./OffbeatPlacesView";
-import StoryOfTheDayView, {
-  INITIAL_STORIES,
-  type FieldStory,
-} from "./StoryOfTheDayView";
+import StoryOfTheDayView from "./StoryOfTheDayView";
+import {
+  getVisibleWeeklyStories,
+  type WeeklyStory,
+} from "@/lib/weeklyStories";
 import AddExperienceView from "./AddExperienceView";
 import SettingsView from "./SettingsView";
 
@@ -19,7 +20,7 @@ const navItems = [
   "Connector",
   "Travel Planner",
   "Offbeat Places",
-  "Story of the Day",
+  "Story of the Week",
   "Add Your Experience",
   "Settings",
 ];
@@ -37,7 +38,7 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState("Dashboard");
   const [darkMode, setDarkMode] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
-  const [stories, setStories] = useState<FieldStory[]>(INITIAL_STORIES);
+  const { current: featuredStory } = getVisibleWeeklyStories();
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -55,33 +56,6 @@ export default function Home() {
     });
 
     return () => subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    async function loadStories() {
-      const { data, error } = await supabase
-        .from("stories")
-        .select("*")
-        .eq("is_approved", true)
-        .order("created_at", { ascending: false });
-
-      if (!error && data && data.length > 0) {
-        const mapped: FieldStory[] = data.map((row) => ({
-          id: row.id,
-          title: row.title,
-          author: row.author,
-          location: row.location,
-          date: row.date,
-          readTime: row.read_time,
-          vibe: row.vibe,
-          excerpt: row.excerpt,
-          content: Array.isArray(row.content) ? row.content : [],
-          likes: row.likes ?? 0,
-        }));
-        setStories(mapped);
-      }
-    }
-    loadStories();
   }, []);
 
   const requireAuth = (action?: () => void) => {
@@ -106,16 +80,14 @@ export default function Home() {
     setActiveTab("Travel Planner");
   };
 
-  const handlePublishStory = (newStory: FieldStory) => {
-    setStories((prev) => [newStory, ...prev]);
+  const handlePublishStory = (_newStory: WeeklyStory) => {
+    setActiveTab("Story of the Week");
   };
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
     setActiveTab("Dashboard");
   };
-
-  const featuredStory = stories[0] ?? INITIAL_STORIES[0];
 
   if (authLoading) {
     return (
@@ -376,7 +348,7 @@ export default function Home() {
               </button>
 
               <button
-                onClick={() => setActiveTab("Story of the Day")}
+                onClick={() => setActiveTab("Story of the Week")}
                 className={`p-6 rounded-xl border transition text-left group ${
                   darkMode
                     ? "bg-[#181C1A]/90 border-[#C9A24D]/20 hover:border-[#C9A24D]/60"
@@ -384,7 +356,7 @@ export default function Home() {
                 }`}
               >
                 <span className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D]">
-                  03 · Field Story
+                  03 · Story of the Week
                 </span>
                 <h2 className="font-[family-name:var(--font-playfair)] text-xl font-semibold mt-2 mb-2 group-hover:text-[#C9A24D] transition">
                   {featuredStory.title}
@@ -419,21 +391,13 @@ export default function Home() {
               requireAuth(() => setActiveTab("Add Your Experience"))
             }
           />
-        ) : activeTab === "Story of the Day" ? (
-          <StoryOfTheDayView
-            darkMode={darkMode}
-            stories={stories}
-            onOpenAddExperience={() =>
-              requireAuth(() => setActiveTab("Add Your Experience"))
-            }
-            isLoggedIn={Boolean(user)}
-            onRequireAuth={() => setShowAuthModal(true)}
-          />
+        ) : activeTab === "Story of the Week" ? (
+          <StoryOfTheDayView />
         ) : activeTab === "Add Your Experience" && user ? (
           <AddExperienceView
             darkMode={darkMode}
             onPublishStory={handlePublishStory}
-            onGoToStories={() => setActiveTab("Story of the Day")}
+            onGoToStories={() => setActiveTab("Story of the Week")}
           />
         ) : user ? (
           <SettingsView
