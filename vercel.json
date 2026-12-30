@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/daily-story",
-      "schedule": "30 0 * * *"
+      "schedule": "30 23 * * *"
     }
   ]
 }

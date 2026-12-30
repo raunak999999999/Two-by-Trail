@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 const REGIONS = [
   // North & Western Himalayas
   "Kumaon-Garhwal",
@@ -66,11 +69,106 @@ const TENSIONS = [
   "weather forced a short detour or wait",
 ];
 
+type GeneratedStory = {
+  title: string;
+  location: string;
+  vibe: string;
+  readTime?: string;
+  excerpt: string;
+  content: string[];
+};
+
 const pick = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
 
 // Format current date as YYYY-MM-DD in IST (UTC+5:30)
 function getTodayIST(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+function parseJsonLoose(raw: string): GeneratedStory | null {
+  const cleaned = raw
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  try {
+    const parsed = JSON.parse(cleaned) as GeneratedStory;
+    if (!parsed.title || !parsed.location || !Array.isArray(parsed.content)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function generateStoryWithGemini(prompt: string, geminiKey: string) {
+  const geminiModels = ["gemini-2.0-flash", "gemini-1.5-flash"];
+
+  for (const model of geminiModels) {
+    try {
+      const geminiRes = await fetch(
+        `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){model}:generateContent?key=${geminiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: "application/json" },
+          }),
+        }
+      );
+
+      const geminiData = await geminiRes.json();
+      if (!geminiRes.ok) {
+        console.warn(
+          `[daily-story] Gemini API error (${model}):`,
+          geminiRes.status,
+          JSON.stringify(geminiData)
+        );
+        continue;
+      }
+
+      const rawText =
+        geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const parsed = parseJsonLoose(rawText);
+      if (parsed) return parsed;
+    } catch (err) {
+      console.warn(`[daily-story] Gemini request failed (${model}):`, String(err));
+    }
+  }
+
+  return null;
+}
+
+async function generateStoryWithOpenRouter(prompt: string) {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) return null;
+
+  try {
+    const res = await fetch("[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "openrouter/free",
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.85,
+      }),
+    });
+    if (!res.ok) {
+      console.warn("[daily-story] OpenRouter API error:", res.status);
+      return null;
+    }
+    const data = await res.json();
+    const text = data?.choices?.[0]?.message?.content || "";
+    return parseJsonLoose(text);
+  } catch (err) {
+    console.warn("[daily-story] OpenRouter request failed:", String(err));
+    return null;
+  }
 }
 
 export async function GET(req: Request) {
@@ -87,7 +185,7 @@ export async function GET(req: Request) {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const geminiKey = process.env.GEMINI_API_KEY;
 
-  if (!supabaseUrl || !serviceKey || !geminiKey) {
+  if (!supabaseUrl || !serviceKey || (!geminiKey && !process.env.OPENROUTER_API_KEY)) {
     console.error("[daily-story] Missing required environment variables");
     return NextResponse.json(
       { error: "Missing required environment variables" },
@@ -103,6 +201,7 @@ export async function GET(req: Request) {
     .from("stories")
     .select("id, title")
     .eq("date", today)
+    .eq("is_community", false)
     .limit(1);
 
   if (checkError) {
@@ -111,7 +210,9 @@ export async function GET(req: Request) {
   }
 
   if (existingToday && existingToday.length > 0) {
-    console.log(`[daily-story] Skipped — dispatch already exists for ${today}: ${existingToday[0].id}`);
+    console.log(
+      `[daily-story] Skipped — dispatch already exists for ${today}: ${existingToday[0].id}`
+    );
     return NextResponse.json({
       ok: true,
       skipped: true,
@@ -169,40 +270,23 @@ Return ONLY valid JSON with this exact structure (no markdown fences):
 }`;
 
   try {
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: "application/json" },
-        }),
-      }
-    );
+    let parsed: GeneratedStory | null = null;
 
-    const geminiData = await geminiRes.json();
+    if (geminiKey) {
+      parsed = await generateStoryWithGemini(prompt, geminiKey);
+    }
 
-    if (!geminiRes.ok) {
-      console.error("[daily-story] Gemini API error:", geminiRes.status, JSON.stringify(geminiData));
+    if (!parsed) {
+      parsed = await generateStoryWithOpenRouter(prompt);
+    }
+
+    if (!parsed) {
       return NextResponse.json(
-        { error: "Gemini API request failed", status: geminiRes.status },
+        { error: "All story providers failed to return valid JSON" },
         { status: 502 }
       );
     }
 
-    const rawText =
-      geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-
-    if (!rawText) {
-      console.error("[daily-story] Empty response from Gemini:", JSON.stringify(geminiData));
-      return NextResponse.json(
-        { error: "Empty response from Gemini", details: geminiData },
-        { status: 502 }
-      );
-    }
-
-    const parsed = JSON.parse(rawText);
     const cleanLoc = String(parsed.location || "dispatch")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
@@ -219,7 +303,9 @@ Return ONLY valid JSON with this exact structure (no markdown fences):
       vibe: parsed.vibe || "Slow Travel",
       excerpt: parsed.excerpt,
       content: parsed.content,
-      likes: 0,
+      photos: [],
+      likes: 1,
+      is_community: false,
       is_approved: true,
     });
 
