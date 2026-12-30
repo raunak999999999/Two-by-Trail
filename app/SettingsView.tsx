@@ -18,14 +18,19 @@ export default function SettingsView({
   const [name, setName] = useState(user.user_metadata?.name || "Explorer");
   const [city, setCity] = useState("");
   const [bio, setBio] = useState("");
+  const [socialUrl, setSocialUrl] = useState("");
+  const [covered, setCovered] = useState<string[]>([]);
+  const [coveredInput, setCoveredInput] = useState("");
+
   const [saving, setSaving] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const loadProfile = async () => {
       const { data } = await supabase
         .from("profiles")
-        .select("name, city, bio")
+        .select("name, city, bio, social_url, covered")
         .eq("id", user.id)
         .single();
 
@@ -33,23 +38,53 @@ export default function SettingsView({
         setName(data.name || user.user_metadata?.name || "Explorer");
         setCity(data.city || "");
         setBio(data.bio || "");
+        setSocialUrl(data.social_url || "");
+        setCovered(Array.isArray(data.covered) ? data.covered : []);
       }
     };
     loadProfile();
   }, [user]);
 
+  const handleAddCovered = () => {
+    const trimmed = coveredInput.trim();
+    if (!trimmed) return;
+    const exists = covered.some(
+      (place) => place.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (!exists) {
+      setCovered((prev) => [...prev, trimmed]);
+    }
+    setCoveredInput("");
+  };
+
+  const handleRemoveCovered = (placeToRemove: string) => {
+    setCovered((prev) => prev.filter((place) => place !== placeToRemove));
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    await supabase.from("profiles").upsert({
+    setSavedNotice(null);
+    setErrorNotice(null);
+
+    const displayName = name.trim() || "Explorer";
+    const { error } = await supabase.from("profiles").upsert({
       id: user.id,
-      name: name.trim() || "Explorer",
+      name: displayName,
+      display_name: displayName,
       city: city.trim(),
       bio: bio.trim(),
+      social_url: socialUrl.trim() || null,
+      covered,
     });
+
     setSaving(false);
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 3000);
+    if (error) {
+      setErrorNotice(`Could not save: ${error.message}`);
+    } else {
+      setSavedNotice("✓ Saved to database");
+      setTimeout(() => setSavedNotice(null), 3000);
+    }
   };
 
   const cardClass = darkMode
@@ -79,7 +114,7 @@ export default function SettingsView({
           onSubmit={handleSave}
           className={`p-6 sm:p-8 rounded-xl border space-y-5 ${cardClass}`}
         >
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D]">
                 01 · Signed-In Profile
@@ -90,7 +125,12 @@ export default function SettingsView({
             </div>
             {savedNotice && (
               <span className="text-xs font-semibold text-[#C9A24D]">
-                ✓ Saved to database
+                {savedNotice}
+              </span>
+            )}
+            {errorNotice && (
+              <span className="text-xs font-semibold text-red-400">
+                {errorNotice}
               </span>
             )}
           </div>
@@ -122,16 +162,31 @@ export default function SettingsView({
             </div>
           </div>
 
-          <div>
-            <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-2">
-              Email Address
-            </label>
-            <input
-              type="text"
-              value={user.email || ""}
-              disabled
-              className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border opacity-60 cursor-not-allowed ${inputClass}`}
-            />
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-2">
+                Email Address
+              </label>
+              <input
+                type="text"
+                value={user.email || ""}
+                disabled
+                className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border opacity-60 cursor-not-allowed ${inputClass}`}
+              />
+            </div>
+
+            <div>
+              <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-2">
+                Social Link (Optional)
+              </label>
+              <input
+                type="url"
+                value={socialUrl}
+                onChange={(e) => setSocialUrl(e.target.value)}
+                placeholder="https://instagram.com/yourhandle"
+                className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
+              />
+            </div>
           </div>
 
           <div>
@@ -145,6 +200,56 @@ export default function SettingsView({
               placeholder="Tell fellow explorers how you like to travel..."
               className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border resize-y ${inputClass}`}
             />
+          </div>
+
+          {/* Places Covered */}
+          <div>
+            <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-2">
+              Places You&apos;ve Covered
+            </label>
+            <div className="flex gap-2 mb-3">
+              <input
+                type="text"
+                value={coveredInput}
+                onChange={(e) => setCoveredInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddCovered();
+                  }
+                }}
+                placeholder="e.g., Spiti, Ukhimath, Chopta..."
+                className={`flex-1 px-4 py-2 rounded-lg text-sm outline-none border ${inputClass}`}
+              />
+              <button
+                type="button"
+                onClick={handleAddCovered}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#C9A24D]/40 text-[#C9A24D] hover:bg-[#C9A24D]/10 transition"
+              >
+                + Add
+              </button>
+            </div>
+
+            {covered.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {covered.map((place) => (
+                  <span
+                    key={place}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs border border-[#C9A24D]/35 bg-[#065F46]/25"
+                  >
+                    {place}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCovered(place)}
+                      className="opacity-70 hover:opacity-100"
+                      aria-label={`Remove ${place}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           <button
