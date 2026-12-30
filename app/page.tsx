@@ -403,7 +403,7 @@ export default function Home() {
             }
           />
         ) : activeTab === "Story of the Week" ? (
-          <StoryOfTheDayView />
+          <StoryOfTheDayView darkMode={darkMode} />
         ) : activeTab === "Add Your Experience" && user ? (
           <AddExperienceView
             darkMode={darkMode}

@@ -7,7 +7,11 @@ import {
   type WeeklyStory,
 } from "@/lib/weeklyStories";
 
-export default function StoryOfTheWeekView() {
+export default function StoryOfTheWeekView({
+  darkMode = true,
+}: {
+  darkMode?: boolean;
+}) {
   const [visibleStories, setVisibleStories] = useState<{
     current: WeeklyStory;
     previous: WeeklyStory[];
@@ -33,10 +37,20 @@ export default function StoryOfTheWeekView() {
   const isViewingCurrent = selectedStory.id === current.id;
 
   return (
-    <section className="mx-auto max-w-3xl px-4 py-10">
+    <section
+      className={`relative z-10 mx-auto w-full max-w-3xl px-4 py-10 text-left ${
+        darkMode ? "text-[#F5F0E6]" : "text-[#18181B]"
+      }`}
+    >
       {/* Header badge */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium tracking-wide text-amber-700 dark:text-amber-300">
+        <span
+          className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium tracking-wide ${
+            darkMode
+              ? "border-[#C9A24D]/40 bg-[#C9A24D]/15 text-[#C9A24D]"
+              : "border-[#065F46]/30 bg-[#065F46]/10 text-[#065F46]"
+          }`}
+        >
           Week {selectedStory.weekNumber} ·{" "}
           {isViewingCurrent ? "Story of the Week" : "From the Archive"}
         </span>
@@ -45,7 +59,9 @@ export default function StoryOfTheWeekView() {
           <button
             type="button"
             onClick={() => setSelectedStory(current)}
-            className="text-xs font-medium underline underline-offset-4 hover:opacity-80"
+            className={`text-xs font-medium underline underline-offset-4 hover:opacity-80 ${
+              darkMode ? "text-[#C9A24D]" : "text-[#065F46]"
+            }`}
           >
             Back to this week&apos;s story
           </button>
@@ -55,22 +71,34 @@ export default function StoryOfTheWeekView() {
       {/* Main Story Card */}
       <article className="space-y-6">
         <header className="space-y-3">
-          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+          <h1 className="font-[family-name:var(--font-playfair)] text-3xl font-semibold tracking-tight sm:text-4xl">
             {selectedStory.title}
           </h1>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-neutral-600 dark:text-neutral-400">
+          <div
+            className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-sm ${
+              darkMode ? "text-[#F5F0E6]/70" : "text-[#18181B]/70"
+            }`}
+          >
             <span>{selectedStory.location}</span>
             <span>·</span>
             <span>{selectedStory.vibe}</span>
             <span>·</span>
             <span>{selectedStory.readTime}</span>
           </div>
-          <p className="text-base italic text-neutral-700 dark:text-neutral-300">
+          <p
+            className={`text-base italic ${
+              darkMode ? "text-[#F5F0E6]/85" : "text-[#18181B]/80"
+            }`}
+          >
             {selectedStory.excerpt}
           </p>
         </header>
 
-        <div className="space-y-5 text-[17px] leading-relaxed text-neutral-800 dark:text-neutral-200">
+        <div
+          className={`space-y-5 text-[17px] leading-relaxed ${
+            darkMode ? "text-[#F5F0E6]/90" : "text-[#18181B]/90"
+          }`}
+        >
           {selectedStory.content.map((paragraph, idx) => (
             <p key={idx}>{paragraph}</p>
           ))}
@@ -79,14 +107,20 @@ export default function StoryOfTheWeekView() {
 
       {/* Previous Weeks Archive (only visible from Week 2 onward) */}
       {previous.length > 0 && (
-        <div className="mt-12 border-t border-neutral-200 pt-6 dark:border-neutral-800">
+        <div
+          className={`mt-12 border-t pt-6 ${
+            darkMode ? "border-[#C9A24D]/25" : "border-[#065F46]/20"
+          }`}
+        >
           <button
             type="button"
             onClick={() => setShowArchive((prev) => !prev)}
             className="flex w-full items-center justify-between text-left text-sm font-semibold tracking-wide"
           >
             <span>Previous Weeks ({previous.length})</span>
-            <span>{showArchive ? "Hide" : "Show"}</span>
+            <span className={darkMode ? "text-[#C9A24D]" : "text-[#065F46]"}>
+              {showArchive ? "Hide" : "Show"}
+            </span>
           </button>
 
           {showArchive && (
@@ -103,11 +137,19 @@ export default function StoryOfTheWeekView() {
                       }}
                       className={`w-full rounded-lg border px-4 py-3 text-left transition ${
                         active
-                          ? "border-amber-500 bg-amber-500/10"
-                          : "border-neutral-200 hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900"
+                          ? darkMode
+                            ? "border-[#C9A24D] bg-[#C9A24D]/15"
+                            : "border-[#065F46] bg-[#065F46]/10"
+                          : darkMode
+                          ? "border-[#C9A24D]/20 hover:bg-white/5"
+                          : "border-[#065F46]/15 hover:bg-[#065F46]/5"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+                      <div
+                        className={`flex items-center justify-between gap-2 text-xs ${
+                          darkMode ? "text-[#F5F0E6]/65" : "text-[#18181B]/65"
+                        }`}
+                      >
                         <span>Week {story.weekNumber}</span>
                         <span>{story.location}</span>
                       </div>
