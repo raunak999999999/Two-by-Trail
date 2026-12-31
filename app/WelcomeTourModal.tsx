@@ -11,7 +11,7 @@ const SECTIONS = [
     num: "02",
     tab: "Connector",
     title: "Connector",
-    desc: "Discover fellow explorers heading the same way and chat directly to plan together.",
+    desc: "Learn from explorers who have already visited the destination you want to visit — and if your travel vibe matches with someone, plan a trip together.",
   },
   {
     num: "03",
