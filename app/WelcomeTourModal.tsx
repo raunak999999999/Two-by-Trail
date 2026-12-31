@@ -5,7 +5,7 @@ const SECTIONS = [
     num: "01",
     tab: "Travel Planner",
     title: "Travel Planner",
-    desc: "Build a custom itinerary and field guide matched to your pace, budget, and vibe.",
+    desc: "Build a custom itinerary and field guide matched to your pace, budget, and vibe.Use polish with AI for better recommendations",
   },
   {
     num: "02",
