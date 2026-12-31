@@ -58,18 +58,20 @@ export default function RootLayout({
       lang="en"
       className={`${playfair.variable} ${dmSans.variable} ${spaceMono.variable}`}
     >
-      <body className={`${dmSans.className} antialiased min-h-screen flex flex-col`}>
+      <body
+        className={`${dmSans.className} antialiased min-h-screen flex flex-col bg-[#141716] text-[#F5F0E6]`}
+      >
         <div className="flex-1">{children}</div>
-        <footer className="border-t border-neutral-200 py-6 text-center text-xs text-neutral-500">
+        <footer className="relative z-10 w-full bg-[#141716] border-t border-[#C9A24D]/15 py-5 text-center text-xs text-[#F5F0E6]/60">
           <span>
             &copy; <CopyrightYear /> Two by Trail
           </span>
-          <span className="mx-2">&middot;</span>
-          <Link href="/privacy" className="hover:text-neutral-900">
+          <span className="mx-2 opacity-50">&middot;</span>
+          <Link href="/privacy" className="hover:text-[#C9A24D] transition">
             Privacy
           </Link>
-          <span className="mx-2">&middot;</span>
-          <Link href="/terms" className="hover:text-neutral-900">
+          <span className="mx-2 opacity-50">&middot;</span>
+          <Link href="/terms" className="hover:text-[#C9A24D] transition">
             Terms
           </Link>
         </footer>

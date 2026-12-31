@@ -4,6 +4,14 @@ import { useState, useEffect } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "./supabaseClient";
 
+const GENDER_OPTIONS = [
+  "Prefer not to say",
+  "Woman",
+  "Man",
+  "Non-binary",
+  "Self-described",
+];
+
 export default function SettingsView({
   darkMode,
   user,
@@ -19,6 +27,10 @@ export default function SettingsView({
   const [city, setCity] = useState("");
   const [bio, setBio] = useState("");
   const [socialUrl, setSocialUrl] = useState("");
+  const [gender, setGender] = useState(
+    (user.user_metadata?.gender as string) || "Prefer not to say"
+  );
+  const [customGender, setCustomGender] = useState("");
   const [covered, setCovered] = useState<string[]>([]);
   const [coveredInput, setCoveredInput] = useState("");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -28,11 +40,23 @@ export default function SettingsView({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
+  // Feedback state
+  const [feedbackCategory, setFeedbackCategory] = useState("Feature Idea");
+  const [feedbackText, setFeedbackText] = useState("");
+  const [feedbackStatus, setFeedbackStatus] = useState<string | null>(null);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [sendingFeedback, setSendingFeedback] = useState(false);
+
+  // Delete account state
+  const [confirmDeleteText, setConfirmDeleteText] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   useEffect(() => {
     const loadProfile = async () => {
       const { data } = await supabase
         .from("profiles")
-        .select("name, city, bio, social_url, covered, avatar_url")
+        .select("name, city, bio, social_url, covered, avatar_url, gender")
         .eq("id", user.id)
         .single();
 
@@ -43,6 +67,15 @@ export default function SettingsView({
         setSocialUrl(data.social_url || "");
         setCovered(Array.isArray(data.covered) ? data.covered : []);
         setAvatarUrl(data.avatar_url || null);
+
+        if (data.gender) {
+          if (GENDER_OPTIONS.includes(data.gender)) {
+            setGender(data.gender);
+          } else {
+            setGender("Self-described");
+            setCustomGender(data.gender);
+          }
+        }
       }
     };
     loadProfile();
@@ -115,6 +148,11 @@ export default function SettingsView({
     setCovered((prev) => prev.filter((place) => place !== placeToRemove));
   };
 
+  const resolvedGender =
+    gender === "Self-described"
+      ? customGender.trim() || "Self-described"
+      : gender;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -122,6 +160,11 @@ export default function SettingsView({
     setErrorNotice(null);
 
     const displayName = name.trim() || "Explorer";
+
+    await supabase.auth.updateUser({
+      data: { name: displayName, gender: resolvedGender },
+    });
+
     const { error } = await supabase.from("profiles").upsert({
       id: user.id,
       name: displayName,
@@ -129,8 +172,10 @@ export default function SettingsView({
       city: city.trim(),
       bio: bio.trim(),
       social_url: socialUrl.trim() || null,
+      gender: resolvedGender,
       covered,
       avatar_url: avatarUrl,
+      updated_at: new Date().toISOString(),
     });
 
     setSaving(false);
@@ -140,6 +185,47 @@ export default function SettingsView({
       setSavedNotice("✓ Saved to database");
       setTimeout(() => setSavedNotice(null), 3000);
     }
+  };
+
+  const handleSendFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!feedbackText.trim()) return;
+    setSendingFeedback(true);
+    setFeedbackStatus(null);
+    setFeedbackError(null);
+
+    const { error } = await supabase.from("feedback").insert({
+      user_id: user.id,
+      category: feedbackCategory,
+      message: feedbackText.trim(),
+      page_url: typeof window !== "undefined" ? window.location.href : null,
+    });
+
+    setSendingFeedback(false);
+    if (error) {
+      setFeedbackError(`Could not send feedback: ${error.message}`);
+    } else {
+      setFeedbackText("");
+      setFeedbackStatus("✓ Thanks — your feedback was sent.");
+      setTimeout(() => setFeedbackStatus(null), 4000);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (confirmDeleteText !== "DELETE") return;
+    setDeleting(true);
+    setDeleteError(null);
+
+    const { error } = await supabase.rpc("delete_own_account");
+    setDeleting(false);
+
+    if (error) {
+      setDeleteError(error.message || "Account deletion failed.");
+      return;
+    }
+
+    await supabase.auth.signOut();
+    onLogout();
   };
 
   const cardClass = darkMode
@@ -160,14 +246,15 @@ export default function SettingsView({
           Account &amp; Preferences
         </h1>
         <p className="text-sm opacity-70 mt-1.5">
-          Manage your signed-in profile details and appearance.
+          Manage your signed-in profile details, feedback, and account.
         </p>
       </div>
 
       <div className="space-y-6">
+        {/* 01 · Profile */}
         <form
           onSubmit={handleSave}
-          className={`p-6 sm:p-8 rounded-xl border space-y-5 ${cardClass}`}
+          className={`p-5 sm:p-8 rounded-xl border space-y-5 ${cardClass}`}
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -269,16 +356,48 @@ export default function SettingsView({
 
             <div>
               <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-2">
-                Social Link (Optional)
+                Gender
+              </label>
+              <select
+                value={gender}
+                onChange={(e) => setGender(e.target.value)}
+                className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
+              >
+                {GENDER_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {gender === "Self-described" && (
+            <div>
+              <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-2">
+                Describe Your Gender
               </label>
               <input
-                type="url"
-                value={socialUrl}
-                onChange={(e) => setSocialUrl(e.target.value)}
-                placeholder="https://instagram.com/yourhandle"
+                type="text"
+                value={customGender}
+                onChange={(e) => setCustomGender(e.target.value)}
+                placeholder="How do you describe your gender?"
                 className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
               />
             </div>
+          )}
+
+          <div>
+            <label className="block font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-wider text-[#C9A24D] mb-2">
+              Social Link (Optional)
+            </label>
+            <input
+              type="url"
+              value={socialUrl}
+              onChange={(e) => setSocialUrl(e.target.value)}
+              placeholder="https://instagram.com/yourhandle"
+              className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
+            />
           </div>
 
           <div>
@@ -311,12 +430,12 @@ export default function SettingsView({
                   }
                 }}
                 placeholder="e.g., Spiti, Ukhimath, Chopta..."
-                className={`flex-1 px-4 py-2 rounded-lg text-sm outline-none border ${inputClass}`}
+                className={`flex-1 min-w-0 px-4 py-2 rounded-lg text-sm outline-none border ${inputClass}`}
               />
               <button
                 type="button"
                 onClick={handleAddCovered}
-                className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#C9A24D]/40 text-[#C9A24D] hover:bg-[#C9A24D]/10 transition"
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-[#C9A24D]/40 text-[#C9A24D] hover:bg-[#C9A24D]/10 transition shrink-0"
               >
                 + Add
               </button>
@@ -353,7 +472,8 @@ export default function SettingsView({
           </button>
         </form>
 
-        <div className={`p-6 sm:p-8 rounded-xl border flex flex-wrap items-center justify-between gap-4 ${cardClass}`}>
+        {/* 02 · Appearance */}
+        <div className={`p-5 sm:p-8 rounded-xl border flex flex-wrap items-center justify-between gap-4 ${cardClass}`}>
           <div>
             <span className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D]">
               02 · Appearance
@@ -374,7 +494,8 @@ export default function SettingsView({
           </button>
         </div>
 
-        <div className={`p-6 sm:p-8 rounded-xl border flex flex-wrap items-center justify-between gap-4 ${cardClass}`}>
+        {/* 03 · Session */}
+        <div className={`p-5 sm:p-8 rounded-xl border flex flex-wrap items-center justify-between gap-4 ${cardClass}`}>
           <div>
             <span className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D]">
               03 · Session
@@ -392,6 +513,97 @@ export default function SettingsView({
             className="px-6 py-2.5 rounded-full text-xs font-semibold border border-red-400/50 text-red-400 hover:bg-red-500/10 transition"
           >
             Log Out
+          </button>
+        </div>
+
+        {/* 04 · Feedback */}
+        <form
+          onSubmit={handleSendFeedback}
+          className={`p-5 sm:p-8 rounded-xl border space-y-4 ${cardClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-[#C9A24D]">
+                04 · Feedback
+              </span>
+              <h2 className="font-[family-name:var(--font-playfair)] text-xl font-semibold mt-0.5">
+                Share Feedback
+              </h2>
+              <p className="text-xs opacity-65 mt-0.5">
+                Report a bug, suggest a feature, or tip us off about an offbeat place.
+              </p>
+            </div>
+            {feedbackStatus && (
+              <span className="text-xs font-semibold text-[#C9A24D]">
+                {feedbackStatus}
+              </span>
+            )}
+            {feedbackError && (
+              <span className="text-xs font-semibold text-red-400">
+                {feedbackError}
+              </span>
+            )}
+          </div>
+
+          <select
+            value={feedbackCategory}
+            onChange={(e) => setFeedbackCategory(e.target.value)}
+            className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border ${inputClass}`}
+          >
+            <option value="Feature Idea">Feature Idea</option>
+            <option value="Bug Report">Bug Report</option>
+            <option value="Offbeat Spot Tip">Offbeat Spot Tip</option>
+            <option value="General">General</option>
+          </select>
+
+          <textarea
+            rows={3}
+            value={feedbackText}
+            onChange={(e) => setFeedbackText(e.target.value)}
+            placeholder="Tell us what broke, what you loved, or what trail we should add..."
+            className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border resize-y ${inputClass}`}
+          />
+
+          <button
+            type="submit"
+            disabled={sendingFeedback || !feedbackText.trim()}
+            className="px-6 py-2.5 rounded-full text-xs font-semibold bg-[#065F46] hover:bg-[#047857] text-[#F5F0E6] border border-[#C9A24D]/40 transition disabled:opacity-50"
+          >
+            {sendingFeedback ? "Sending..." : "Submit Feedback"}
+          </button>
+        </form>
+
+        {/* 05 · Delete Account */}
+        <div className="p-5 sm:p-8 rounded-xl border border-red-500/40 bg-red-950/15 space-y-3">
+          <div>
+            <span className="font-[family-name:var(--font-space-mono)] text-[11px] uppercase tracking-widest text-red-400">
+              05 · Danger Zone
+            </span>
+            <h2 className="font-[family-name:var(--font-playfair)] text-xl font-semibold text-red-400 mt-0.5">
+              Delete Account
+            </h2>
+            <p className="text-xs opacity-80 leading-relaxed mt-1">
+              Permanently removes your login account, profile, notifications, and owned stories. This cannot be undone.
+            </p>
+          </div>
+
+          <input
+            type="text"
+            value={confirmDeleteText}
+            onChange={(e) => setConfirmDeleteText(e.target.value)}
+            placeholder="Type DELETE to confirm"
+            className={`w-full px-4 py-2.5 rounded-lg text-sm outline-none border border-red-500/40 ${inputClass}`}
+          />
+
+          {deleteError && <p className="text-xs text-red-400">{deleteError}</p>}
+
+          <button
+            type="button"
+            disabled={confirmDeleteText !== "DELETE" || deleting}
+            onClick={handleDeleteAccount}
+            className="px-6 py-2.5 rounded-full text-xs font-semibold bg-red-600 hover:bg-red-500 text-white transition disabled:opacity-40"
+          >
+            {deleting ? "Deleting..." : "Permanently Delete Account"}
           </button>
         </div>
       </div>

@@ -8,6 +8,8 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
+  const [showPrivacyPopup, setShowPrivacyPopup] = useState(false);
   const [loading, setLoading] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -15,17 +17,28 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError(null);
     setMessage(null);
 
+    if (isSignUp && !acceptedPrivacy) {
+      setShowPrivacyPopup(true);
+      return;
+    }
+
+    setLoading(true);
+
     if (isSignUp) {
+      const acceptedAt = new Date().toISOString();
+
       const { data, error: signUpError } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/auth/callback?next=/`,
-          data: { name: name.trim() || "Explorer" },
+          data: {
+            name: name.trim() || "Explorer",
+            privacy_accepted_at: acceptedAt,
+          },
         },
       });
 
@@ -46,6 +59,7 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
           interests: [],
           upcoming: "",
           covered: [],
+          privacy_accepted_at: acceptedAt,
         });
 
         setMessage(
@@ -101,13 +115,13 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
 
   return (
     <div
-      className={`min-h-screen flex items-center justify-center p-6 transition-colors ${
+      className={`min-h-screen flex items-center justify-center p-4 sm:p-6 transition-colors ${
         darkMode
           ? "bg-[#141716] text-[#F5F0E6]"
           : "bg-[#F5F0E6] text-[#18181B]"
       }`}
     >
-      <div className={`w-full max-w-md p-8 rounded-2xl border ${cardClass}`}>
+      <div className={`w-full max-w-md p-6 sm:p-8 rounded-2xl border ${cardClass}`}>
         <div className="flex flex-col items-center text-center mb-7">
           <div className="w-20 h-20 rounded-2xl bg-[#F5F0E6] border border-[#C9A24D]/70 p-1.5 shadow-sm mb-4">
             <img
@@ -129,11 +143,7 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
           </p>
         </div>
 
-        <form
-          onSubmit={handleSubmit}
-          autoComplete="on"
-          className="space-y-4"
-        >
+        <form onSubmit={handleSubmit} autoComplete="on" className="space-y-4">
           {isSignUp && (
             <div>
               <label
@@ -209,6 +219,34 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
             />
           </div>
 
+          {isSignUp && (
+            <label className="flex items-start gap-2.5 text-xs leading-relaxed cursor-pointer">
+              <input
+                type="checkbox"
+                checked={acceptedPrivacy}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setShowPrivacyPopup(true);
+                  } else {
+                    setAcceptedPrivacy(false);
+                  }
+                }}
+                className="mt-0.5 accent-[#C9A24D]"
+              />
+              <span className="opacity-80">
+                I have read and agree to the{" "}
+                <button
+                  type="button"
+                  onClick={() => setShowPrivacyPopup(true)}
+                  className="text-[#C9A24D] underline underline-offset-2 hover:opacity-80"
+                >
+                  Privacy Policy
+                </button>{" "}
+                and Terms of Use.
+              </span>
+            </label>
+          )}
+
           {error && (
             <p className="text-xs text-red-400 bg-red-500/10 border border-red-400/30 rounded-lg p-3">
               {error}
@@ -223,7 +261,7 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
 
           <button
             type="submit"
-            disabled={loading || resetLoading}
+            disabled={loading || resetLoading || (isSignUp && !acceptedPrivacy)}
             className="w-full py-2.5 rounded-full text-sm font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition disabled:opacity-50"
           >
             {loading
@@ -239,6 +277,8 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
             type="button"
             onClick={() => {
               setIsSignUp(!isSignUp);
+              setAcceptedPrivacy(false);
+              setShowPrivacyPopup(false);
               setError(null);
               setMessage(null);
             }}
@@ -250,6 +290,95 @@ export default function AuthView({ darkMode }: { darkMode: boolean }) {
           </button>
         </div>
       </div>
+
+      {/* First-Time Sign Up Privacy Policy Popup */}
+      {showPrivacyPopup && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm">
+          <div
+            className={`w-full sm:max-w-lg max-h-[82vh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-[#C9A24D]/35 shadow-2xl ${
+              darkMode
+                ? "bg-[#181C1A] text-[#F5F0E6]"
+                : "bg-[#FAF7F0] text-[#18181B]"
+            }`}
+          >
+            <div className="px-5 py-4 border-b border-[#C9A24D]/20 flex items-center justify-between">
+              <div>
+                <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-[0.2em] text-[#C9A24D]">
+                  First-Time Sign Up
+                </span>
+                <h3 className="font-[family-name:var(--font-playfair)] text-xl font-semibold">
+                  Privacy Policy
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPrivacyPopup(false)}
+                className="text-xs px-2.5 py-1 rounded-md border border-[#C9A24D]/30 opacity-75 hover:opacity-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="px-5 py-4 overflow-y-auto text-xs sm:text-sm space-y-3 opacity-85 leading-relaxed">
+              <p>
+                Welcome to <strong>Two by Trail</strong>. Before creating your
+                account, please review how we handle your data:
+              </p>
+              <p>
+                <strong>1. Information we store:</strong> Your email, display
+                name, optional gender, home city, travel bio, social link,
+                profile photo, stories, feedback, and Connector messages.
+              </p>
+              <p>
+                <strong>2. How we use it:</strong> To authenticate your account,
+                surface compatible travel vibes, publish community stories, and
+                deliver in-app notifications.
+              </p>
+              <p>
+                <strong>3. Visibility &amp; controls:</strong> Community stories
+                you publish are visible to other visitors. You can delete your
+                own stories or permanently delete your account anytime from{" "}
+                <strong>Settings</strong>.
+              </p>
+              <p>
+                <strong>4. Full policy:</strong> Read the complete details on{" "}
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#C9A24D] underline"
+                >
+                  /privacy
+                </a>
+                .
+              </p>
+            </div>
+
+            <div className="px-5 py-4 border-t border-[#C9A24D]/20 flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setAcceptedPrivacy(false);
+                  setShowPrivacyPopup(false);
+                }}
+                className="flex-1 py-2.5 rounded-full text-xs font-semibold border border-[#C9A24D]/30 opacity-80 hover:opacity-100"
+              >
+                Decline
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAcceptedPrivacy(true);
+                  setShowPrivacyPopup(false);
+                }}
+                className="flex-1 py-2.5 rounded-full text-xs font-semibold bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716] transition"
+              >
+                Accept &amp; Continue
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

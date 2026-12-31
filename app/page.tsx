@@ -8,6 +8,9 @@ import ConnectorView from "./ConnectorView";
 import TravelPlannerView from "./TravelPlannerView";
 import OffbeatPlacesView from "./OffbeatPlacesView";
 import StoryOfTheDayView, { type CommunityStory } from "./StoryOfTheDayView";
+import NotificationsView, { type AppNotification } from "./NotificationsView";
+import TrailBackground from "./TrailBackground";
+import WelcomeTourModal from "./WelcomeTourModal";
 import {
   getVisibleWeeklyStories,
   WEEKLY_STORIES,
@@ -23,12 +26,14 @@ const navItems = [
   "Offbeat Places",
   "Story of the Week",
   "Add Your Experience",
+  "Notifications",
   "Settings",
 ];
 
 const PROTECTED_TABS = new Set([
   "Connector",
   "Add Your Experience",
+  "Notifications",
   "Settings",
 ]);
 
@@ -36,7 +41,9 @@ export default function Home() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showTourModal, setShowTourModal] = useState(false);
   const [activeTab, setActiveTab] = useState("Dashboard");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [featuredStory, setFeaturedStory] = useState<WeeklyStory>(
@@ -45,6 +52,9 @@ export default function Home() {
   const [communityStories, setCommunityStories] = useState<CommunityStory[]>(
     []
   );
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   useEffect(() => {
     const resolvedCurrent = getVisibleWeeklyStories(Date.now()).current;
@@ -53,6 +63,18 @@ export default function Home() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    const seen = window.localStorage.getItem("tbt_tour_seen");
+    if (!seen) {
+      setShowTourModal(true);
+    }
+  }, []);
+
+  const handleCloseTour = () => {
+    window.localStorage.setItem("tbt_tour_seen", "true");
+    setShowTourModal(false);
+  };
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -100,6 +122,47 @@ export default function Home() {
     loadCommunityStories();
   }, []);
 
+  useEffect(() => {
+    if (!user) {
+      setNotifications([]);
+      return;
+    }
+    let active = true;
+
+    supabase
+      .from("notifications")
+      .select("*")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(50)
+      .then(({ data }) => {
+        if (active && data) {
+          setNotifications(data as AppNotification[]);
+        }
+      });
+
+    const channel = supabase
+      .channel(`notifications:${user.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "notifications",
+          filter: `user_id=eq.${user.id}`,
+        },
+        (payload) => {
+          setNotifications((prev) => [payload.new as AppNotification, ...prev]);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      supabase.removeChannel(channel);
+    };
+  }, [user]);
+
   const requireAuth = (action?: () => void) => {
     if (!user) {
       setShowAuthModal(true);
@@ -109,6 +172,7 @@ export default function Home() {
   };
 
   const handleTabChange = (item: string) => {
+    setMobileNavOpen(false);
     if (!user && PROTECTED_TABS.has(item)) {
       setShowAuthModal(true);
       return;
@@ -180,8 +244,26 @@ export default function Home() {
     }
   };
 
+  const handleMarkRead = async (id: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
+    );
+    await supabase.from("notifications").update({ is_read: true }).eq("id", id);
+  };
+
+  const handleMarkAllRead = async () => {
+    if (!user) return;
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    await supabase
+      .from("notifications")
+      .update({ is_read: true })
+      .eq("user_id", user.id)
+      .eq("is_read", false);
+  };
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
+    setMobileNavOpen(false);
     setActiveTab("Dashboard");
   };
 
@@ -195,27 +277,88 @@ export default function Home() {
 
   return (
     <div
-      className={`min-h-screen flex transition-colors duration-300 ${
+      className={`min-h-screen flex flex-col md:flex-row transition-colors duration-300 ${
         darkMode
           ? "bg-[#141716] text-[#F5F0E6]"
           : "bg-[#F5F0E6] text-[#18181B]"
       }`}
     >
-      {/* Left Sidebar */}
+      {/* Mobile Top Bar */}
+      <header
+        className={`md:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 border-b backdrop-blur ${
+          darkMode
+            ? "bg-[#181C1A]/95 border-[#C9A24D]/25 text-[#F5F0E6]"
+            : "bg-[#EFE8D8]/95 border-[#065F46]/20 text-[#18181B]"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          className="px-3 py-1.5 rounded-lg border border-[#C9A24D]/35 text-xs font-medium"
+        >
+          ☰ Menu
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabChange("Dashboard")}
+          className="flex items-center gap-2"
+        >
+          <span className="font-[family-name:var(--font-playfair)] font-bold text-base tracking-wide">
+            Two by Trail
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabChange("Notifications")}
+          className="px-3 py-1.5 rounded-lg border border-[#C9A24D]/35 text-xs font-medium flex items-center gap-1.5"
+        >
+          <span>Alerts</span>
+          {unreadCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-[#C9A24D] text-[#141716] text-[10px] font-bold leading-none">
+              {unreadCount}
+            </span>
+          )}
+        </button>
+      </header>
+
+      {/* Mobile Backdrop */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/60 md:hidden"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      {/* Left Sidebar (Drawer on mobile, static on desktop) */}
       <aside
-        className={`w-68 shrink-0 border-r flex flex-col justify-between p-6 transition-colors duration-300 ${
+        className={`fixed inset-y-0 left-0 z-50 w-72 md:w-68 shrink-0 border-r flex flex-col justify-between p-6 transform transition-transform duration-200 md:static md:translate-x-0 ${
+          mobileNavOpen ? "translate-x-0" : "-translate-x-full"
+        } ${
           darkMode
             ? "bg-[#181C1A] border-[#C9A24D]/20"
             : "bg-[#EFE8D8] border-[#065F46]/15"
         }`}
       >
         <div>
+          {/* Mobile close row */}
+          <div className="flex justify-end md:hidden mb-3">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              className="text-xs px-2.5 py-1 rounded-md border border-[#C9A24D]/30 opacity-80"
+            >
+              ✕ Close
+            </button>
+          </div>
+
           {/* Brand Logo & Name Lockup */}
           <button
-            onClick={() => setActiveTab("Dashboard")}
-            className="w-full flex items-center gap-3.5 mb-9 pb-6 border-b border-[#C9A24D]/25 text-left group"
+            onClick={() => handleTabChange("Dashboard")}
+            className="w-full flex items-center gap-3.5 mb-8 pb-6 border-b border-[#C9A24D]/25 text-left group"
           >
-            <div className="w-14 h-14 rounded-xl bg-[#F5F0E6] border border-[#C9A24D]/60 p-0.5 flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition">
+            <div className="w-12 h-12 md:w-14 md:h-14 rounded-xl bg-[#F5F0E6] border border-[#C9A24D]/60 p-0.5 flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition">
               <img
                 src="/logo.png"
                 alt="Two by Trail Logo"
@@ -255,17 +398,39 @@ export default function Home() {
                   }`}
                 >
                   <span>{item}</span>
-                  {isActive && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#C9A24D]" />
-                  )}
+                  <span className="flex items-center gap-2">
+                    {item === "Notifications" && unreadCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#C9A24D] text-[#141716] text-[10px] font-bold leading-none">
+                        {unreadCount}
+                      </span>
+                    )}
+                    {isActive && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#C9A24D]" />
+                    )}
+                  </span>
                 </button>
               );
             })}
           </nav>
         </div>
 
-        {/* Bottom Controls: Theme Switch & Sign In / Logout */}
+        {/* Bottom Controls: Site Guide, Theme Switch & Sign In / Logout */}
         <div className="pt-5 border-t border-[#C9A24D]/20 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileNavOpen(false);
+              setShowTourModal(true);
+            }}
+            className={`w-full text-left px-3.5 py-2 rounded-lg text-xs font-medium transition border ${
+              darkMode
+                ? "border-[#C9A24D]/20 text-[#F5F0E6]/75 hover:border-[#C9A24D]/50 hover:text-[#F5F0E6]"
+                : "border-[#065F46]/20 text-[#18181B]/75 hover:border-[#065F46]/50"
+            }`}
+          >
+            ? Site Guide
+          </button>
+
           <button
             onClick={() => setDarkMode(!darkMode)}
             className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-[family-name:var(--font-space-mono)] uppercase tracking-wider transition border ${
@@ -291,7 +456,10 @@ export default function Home() {
             </button>
           ) : (
             <button
-              onClick={() => setShowAuthModal(true)}
+              onClick={() => {
+                setMobileNavOpen(false);
+                setShowAuthModal(true);
+              }}
               className="w-full text-center px-3.5 py-2.5 rounded-lg text-sm font-semibold transition bg-[#C9A24D] hover:bg-[#d8b566] text-[#141716]"
             >
               Sign in / Join free
@@ -302,23 +470,16 @@ export default function Home() {
 
       {/* Main Content Area */}
       <main
-        className={`flex-1 relative flex flex-col items-center p-8 sm:p-14 overflow-y-auto ${
+        className={`flex-1 min-w-0 relative flex flex-col items-center px-4 py-6 sm:px-8 sm:py-10 md:p-14 overflow-y-auto ${
           activeTab === "Dashboard" ? "justify-center" : "justify-start"
         }`}
       >
-        <div
-          className="pointer-events-none absolute inset-0 opacity-25"
-          style={{
-            background: darkMode
-              ? "radial-gradient(circle at 50% 20%, rgba(201,162,77,0.18), transparent 55%)"
-              : "radial-gradient(circle at 50% 20%, rgba(6,95,70,0.12), transparent 55%)",
-          }}
-        />
+        <TrailBackground darkMode={darkMode} />
 
         {activeTab === "Dashboard" ? (
           <div className="relative z-10 w-full max-w-4xl flex flex-col items-center text-center">
             <div className="mb-6 flex flex-col items-center">
-              <div className="w-32 h-32 sm:w-36 sm:h-36 rounded-2xl bg-[#F5F0E6] border border-[#C9A24D]/70 p-2 shadow-md mb-5">
+              <div className="w-24 h-24 sm:w-32 sm:h-32 md:w-36 md:h-36 rounded-2xl bg-[#F5F0E6] border border-[#C9A24D]/70 p-2 shadow-md mb-5">
                 <img
                   src="/logo.png"
                   alt="Two by Trail Emblem"
@@ -338,12 +499,12 @@ export default function Home() {
               </div>
             </div>
 
-            <h1 className="font-[family-name:var(--font-playfair)] text-4xl sm:text-6xl font-semibold tracking-tight mb-5">
+            <h1 className="font-[family-name:var(--font-playfair)] text-3xl sm:text-5xl md:text-6xl font-semibold tracking-tight mb-4">
               Welcome, Explorer.
             </h1>
 
             <p
-              className={`text-lg sm:text-xl max-w-xl leading-relaxed mb-9 ${
+              className={`text-base sm:text-lg md:text-xl max-w-xl leading-relaxed mb-8 ${
                 darkMode ? "text-[#F5F0E6]/75" : "text-[#18181B]/75"
               }`}
             >
@@ -363,20 +524,20 @@ export default function Home() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Where to next? (e.g., Spiti, Gokarna, Ziro...)"
-                className="flex-1 bg-transparent px-5 py-2.5 text-sm outline-none placeholder:opacity-55"
+                className="flex-1 min-w-0 bg-transparent px-4 sm:px-5 py-2.5 text-sm outline-none placeholder:opacity-55"
               />
               <button
                 type="submit"
-                className="bg-[#065F46] hover:bg-[#047857] text-[#F5F0E6] font-medium text-sm px-6 py-2.5 rounded-full transition border border-[#C9A24D]/30"
+                className="bg-[#065F46] hover:bg-[#047857] text-[#F5F0E6] font-medium text-sm px-5 sm:px-6 py-2.5 rounded-full transition border border-[#C9A24D]/30 shrink-0"
               >
                 Explore
               </button>
             </form>
 
-            <div className="flex flex-wrap items-center justify-center gap-3.5 mb-14">
+            <div className="flex flex-wrap items-center justify-center gap-3 mb-12">
               <button
                 onClick={() => setActiveTab("Travel Planner")}
-                className={`px-7 py-2.5 rounded-full text-sm font-semibold transition ${
+                className={`px-6 sm:px-7 py-2.5 rounded-full text-sm font-semibold transition ${
                   darkMode
                     ? "bg-[#C9A24D] text-[#141716] hover:bg-[#d8b566]"
                     : "bg-[#18181B] text-[#F5F0E6] hover:bg-[#27272A]"
@@ -386,7 +547,7 @@ export default function Home() {
               </button>
               <button
                 onClick={() => handleTabChange("Connector")}
-                className={`px-7 py-2.5 rounded-full text-sm font-semibold border transition ${
+                className={`px-6 sm:px-7 py-2.5 rounded-full text-sm font-semibold border transition ${
                   darkMode
                     ? "border-[#C9A24D]/45 text-[#F5F0E6] hover:bg-[#C9A24D]/10"
                     : "border-[#065F46]/40 text-[#065F46] hover:bg-[#065F46]/10"
@@ -396,10 +557,10 @@ export default function Home() {
               </button>
             </div>
 
-            <div className="w-full grid sm:grid-cols-3 gap-5 text-left">
+            <div className="w-full grid sm:grid-cols-3 gap-4 sm:gap-5 text-left">
               <button
                 onClick={() => setActiveTab("Offbeat Places")}
-                className={`p-6 rounded-xl border transition text-left group ${
+                className={`p-5 sm:p-6 rounded-xl border transition text-left group ${
                   darkMode
                     ? "bg-[#181C1A]/90 border-[#C9A24D]/20 hover:border-[#C9A24D]/60"
                     : "bg-[#FAF7F0] border-[#065F46]/15 hover:border-[#065F46]/50 shadow-sm"
@@ -422,7 +583,7 @@ export default function Home() {
 
               <button
                 onClick={() => handleTabChange("Connector")}
-                className={`p-6 rounded-xl border transition text-left group ${
+                className={`p-5 sm:p-6 rounded-xl border transition text-left group ${
                   darkMode
                     ? "bg-[#181C1A]/90 border-[#C9A24D]/20 hover:border-[#C9A24D]/60"
                     : "bg-[#FAF7F0] border-[#065F46]/15 hover:border-[#065F46]/50 shadow-sm"
@@ -445,7 +606,7 @@ export default function Home() {
 
               <button
                 onClick={() => setActiveTab("Story of the Week")}
-                className={`p-6 rounded-xl border transition text-left group ${
+                className={`p-5 sm:p-6 rounded-xl border transition text-left group ${
                   darkMode
                     ? "bg-[#181C1A]/90 border-[#C9A24D]/20 hover:border-[#C9A24D]/60"
                     : "bg-[#FAF7F0] border-[#065F46]/15 hover:border-[#065F46]/50 shadow-sm"
@@ -503,6 +664,14 @@ export default function Home() {
             onPublishStory={handlePublishStory}
             onGoToStories={() => setActiveTab("Story of the Week")}
           />
+        ) : activeTab === "Notifications" && user ? (
+          <NotificationsView
+            darkMode={darkMode}
+            notifications={notifications}
+            onMarkRead={handleMarkRead}
+            onMarkAllRead={handleMarkAllRead}
+            onOpenTab={handleTabChange}
+          />
         ) : user ? (
           <SettingsView
             darkMode={darkMode}
@@ -512,6 +681,15 @@ export default function Home() {
           />
         ) : null}
       </main>
+
+      {/* First-Time Visitor Tour Modal */}
+      {showTourModal && (
+        <WelcomeTourModal
+          darkMode={darkMode}
+          onClose={handleCloseTour}
+          onSelectTab={handleTabChange}
+        />
+      )}
 
       {/* Soft-Gate Auth Modal */}
       {showAuthModal && !user && (
