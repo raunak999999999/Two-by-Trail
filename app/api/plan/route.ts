@@ -14,6 +14,13 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 const DAILY_LIMIT = 3;
 const dailyUsageMap = new Map<string, { date: string; count: number }>();
 
+const UNLIMITED_EMAILS = new Set(["rrounak730@gmail.com"]);
+
+function isUnlimitedUser(email?: string | null): boolean {
+  if (!email) return false;
+  return UNLIMITED_EMAILS.has(email.trim().toLowerCase());
+}
+
 type DayPlanItem = {
   day: string;
   plan: string;
@@ -115,7 +122,7 @@ function recordUsage(ip: string) {
   }
 }
 
-function safeParseJson(raw: string): GuidePayload | null {
+function safeParseJson<T = Record<string, unknown>>(raw: string): T | null {
   try {
     const cleaned = raw
       .replace(/^```json\s*/i, "")
@@ -125,12 +132,16 @@ function safeParseJson(raw: string): GuidePayload | null {
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
     if (start === -1 || end === -1 || end <= start) return null;
-    const parsed = JSON.parse(cleaned.slice(start, end + 1));
-    if (!parsed || typeof parsed !== "object" || !parsed.summary) return null;
-    return parsed as GuidePayload;
+    return JSON.parse(cleaned.slice(start, end + 1)) as T;
   } catch {
     return null;
   }
+}
+
+function parseGuideJson(raw: string): GuidePayload | null {
+  const parsed = safeParseJson<GuidePayload>(raw);
+  if (!parsed || typeof parsed !== "object" || !parsed.summary) return null;
+  return parsed;
 }
 
 async function generateWithGemini(prompt: string): Promise<string | null> {
@@ -498,18 +509,30 @@ async function fetchLiveWeather(cleanDest: string): Promise<WeatherResult> {
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    const { allowed } = checkRateLimit(ip);
-    if (!allowed) {
-      return NextResponse.json(
-        {
-          error:
-            "You've reached your daily limit of 3 guides. Reopen your previous guides below or come back tomorrow!",
-        },
-        { status: 429 }
-      );
+    const {
+      destination,
+      days,
+      budget,
+      vibe,
+      allowFallback,
+      userEmail,
+    } = await req.json();
+
+    const isOwner = isUnlimitedUser(userEmail);
+
+    if (!isOwner) {
+      const { allowed } = checkRateLimit(ip);
+      if (!allowed) {
+        return NextResponse.json(
+          {
+            error:
+              "You've reached your daily limit of 3 guides. Reopen your previous guides below or come back tomorrow!",
+          },
+          { status: 429 }
+        );
+      }
     }
 
-    const { destination, days, budget, vibe, allowFallback } = await req.json();
     const cleanDest = (destination || "").trim().replace(/\s+/g, " ");
 
     if (!cleanDest) {
@@ -529,19 +552,31 @@ export async function POST(req: Request) {
     const cacheKey = `v3|${norm(cleanDest)}|${dayCount}|${norm(
       budgetLabel
     )}|${norm(vibeLabel)}`;
+    const baseKey = `base:v3|${norm(cleanDest)}|${norm(budgetLabel)}|${norm(
+      vibeLabel
+    )}`;
 
-    // 1. Check Supabase cache + live weather in parallel
-    const [cacheRes, weather] = await Promise.all([
+    // 1. Check Supabase exact cache + base cache + live weather in parallel
+    const [cacheRes, baseRes, weather] = await Promise.all([
       supabase
         .from("cached_guides")
         .select("*")
         .eq("cache_key", cacheKey)
         .maybeSingle(),
+      supabase
+        .from("cached_guides")
+        .select("guide")
+        .eq("cache_key", baseKey)
+        .maybeSingle(),
       fetchLiveWeather(cleanDest),
     ]);
 
-    if (cacheRes.data?.guide) {
-      recordUsage(ip);
+    const cachedDayPlan = Array.isArray(cacheRes.data?.guide?.dayPlan)
+      ? cacheRes.data.guide.dayPlan
+      : [];
+
+    if (cacheRes.data?.guide && cachedDayPlan.length === dayCount) {
+      if (!isOwner) recordUsage(ip);
       return NextResponse.json({
         guide: cacheRes.data.guide,
         sources: cacheRes.data.sources || [],
@@ -611,9 +646,61 @@ export async function POST(req: Request) {
       };
       sources = ["Two by Trail Curated DB"];
     } else {
-      // 3. Generate real, vibe-prioritized guide via Gemini -> OpenRouter
       const vibeDirective = getVibeDirective(vibeLabel);
-      const prompt = `You are Two by Trail, a specialist travel planner for India.
+      const baseGuide = (baseRes.data?.guide || null) as GuidePayload | null;
+      const openRouterTimeout = allowFallback ? 8000 : 15000;
+
+      // 3a. Fast path: if we already have a cached base guide for this destination/budget/vibe,
+      // only ask AI to build the dayPlan for the requested dayCount (e.g., 2 -> 5 days).
+      if (baseGuide && Array.isArray(baseGuide.mustVisit)) {
+        const deltaPrompt = `You are Two by Trail, a specialist travel planner for India.
+Build ONLY a ${dayCount}-day itinerary ("dayPlan") for "${
+          baseGuide.destination || cleanDest
+        }" (${budgetLabel} budget, vibe: "${vibeLabel}").
+
+VIBE PRIORITY RULES:
+${vibeDirective}
+
+Verified destination data (do NOT rewrite static fields, only use these places + realistic nearby excursions for longer trips):
+${JSON.stringify({
+  mustVisit: baseGuide.mustVisit,
+  offbeatSpots: baseGuide.offbeatSpots,
+  localFood: baseGuide.localFood,
+  howToReach: baseGuide.howToReach,
+})}
+
+Return ONLY valid JSON:
+{
+  "dayPlan": [
+    { "day": "Day 1", "plan": "Timed schedule string with morning, midday rest, and evening blocks" }
+  ]
+}
+Exact count required: ${dayCount} items.`;
+
+        const deltaRaw =
+          (await generateWithGemini(deltaPrompt)) ||
+          (await generateWithOpenRouter(deltaPrompt, openRouterTimeout));
+        const deltaParsed = deltaRaw
+          ? safeParseJson<{ dayPlan?: DayPlanItem[] }>(deltaRaw)
+          : null;
+
+        if (
+          deltaParsed?.dayPlan &&
+          Array.isArray(deltaParsed.dayPlan) &&
+          deltaParsed.dayPlan.length === dayCount
+        ) {
+          guide = {
+            ...baseGuide,
+            destination: baseGuide.destination || cleanDest,
+            dayPlan: deltaParsed.dayPlan,
+          };
+          sources = ["Two by Trail AI (Base + Delta)"];
+        }
+      }
+
+      // 3b. Full generation via Gemini -> OpenRouter
+      if (!guide) {
+        const prompt = `You are Two by Trail, a specialist travel planner for India.
 Create a deeply practical, real-world travel guide for "${cleanDest}" (${dayCount} days, ${budgetLabel} budget, vibe: "${vibeLabel}").
 
 VIBE PRIORITY RULES (OBEY STRICTLY — REORDER AND SWAP PLACES TO MATCH THIS VIBE):
@@ -643,13 +730,17 @@ Return ONLY valid JSON with these exact keys:
   ]
 }`;
 
-      const openRouterTimeout = allowFallback ? 8000 : 15000;
-      const raw =
-        (await generateWithGemini(prompt)) ||
-        (await generateWithOpenRouter(prompt, openRouterTimeout));
+        const raw =
+          (await generateWithGemini(prompt)) ||
+          (await generateWithOpenRouter(prompt, openRouterTimeout));
 
-      if (raw) {
-        guide = safeParseJson(raw);
+        if (raw) {
+          guide = parseGuideJson(raw);
+        }
+
+        if (guide) {
+          sources = ["Two by Trail AI"];
+        }
       }
 
       if (!guide) {
@@ -677,26 +768,53 @@ Return ONLY valid JSON with these exact keys:
           { status: 503 }
         );
       }
-
-      sources = ["Two by Trail AI"];
     }
 
-    const { error: upsertError } = await supabase.from("cached_guides").upsert(
-      {
-        cache_key: cacheKey,
+    // Save verified AI/Curated guide (exact key + reusable base key) to Supabase cache
+    const isValidDayCount =
+      Array.isArray(guide.dayPlan) && guide.dayPlan.length === dayCount;
+
+    if (isValidDayCount) {
+      const nowIso = new Date().toISOString();
+      const basePayload: GuidePayload = {
         destination: guide.destination || cleanDest,
-        guide,
-        sources,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "cache_key" }
-    );
+        summary: guide.summary,
+        bestTime: guide.bestTime,
+        crowdLevel: guide.crowdLevel,
+        howToReach: guide.howToReach,
+        mustVisit: guide.mustVisit || [],
+        offbeatSpots: guide.offbeatSpots || [],
+        localFood: guide.localFood || [],
+        worthItBuys: guide.worthItBuys || [],
+        dayPlan: [],
+      };
 
-    if (upsertError) {
-      console.error("cached_guides upsert failed:", upsertError);
+      const { error: upsertError } = await supabase.from("cached_guides").upsert(
+        [
+          {
+            cache_key: cacheKey,
+            destination: guide.destination || cleanDest,
+            guide,
+            sources,
+            updated_at: nowIso,
+          },
+          {
+            cache_key: baseKey,
+            destination: guide.destination || cleanDest,
+            guide: basePayload,
+            sources,
+            updated_at: nowIso,
+          },
+        ],
+        { onConflict: "cache_key" }
+      );
+
+      if (upsertError) {
+        console.error("cached_guides upsert failed:", upsertError);
+      }
     }
 
-    recordUsage(ip);
+    if (!isOwner) recordUsage(ip);
 
     return NextResponse.json({
       guide,

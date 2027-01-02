@@ -10,6 +10,17 @@ export type AppNotification = {
   created_at: string;
 };
 
+const TYPE_LABELS: Record<AppNotification["type"], string> = {
+  message: "Connector DM",
+  story: "New Story",
+  system: "System",
+};
+
+function formatDate(iso: string) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "Just now" : d.toLocaleDateString("en-IN");
+}
+
 export default function NotificationsView({
   darkMode,
   notifications,
@@ -85,13 +96,15 @@ export default function NotificationsView({
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 text-[11px] font-[family-name:var(--font-space-mono)] uppercase tracking-wider text-[#C9A24D]">
-                    <span>{n.type === "message" ? "Connector DM" : "New Story"}</span>
+                    <span>{TYPE_LABELS[n.type] ?? "Update"}</span>
                     <span>·</span>
                     <span className="opacity-70">
-                      {new Date(n.created_at).toLocaleDateString("en-IN")}
+                      {formatDate(n.created_at)}
                     </span>
                   </div>
-                  <p className="font-semibold text-sm sm:text-base mt-1">{n.title}</p>
+                  <p className="font-semibold text-sm sm:text-base mt-1">
+                    {n.title}
+                  </p>
                   <p className="text-xs sm:text-sm opacity-80 mt-0.5 break-words">
                     {n.body}
                   </p>

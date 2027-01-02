@@ -107,13 +107,18 @@ export default function TravelPlannerView({
   darkMode,
   initialDestination = "",
   isLoggedIn = false,
+  userEmail,
   onRequireAuth,
 }: {
   darkMode: boolean;
   initialDestination?: string;
   isLoggedIn?: boolean;
+  userEmail?: string | null;
   onRequireAuth?: () => void;
 }) {
+  const isUnlimitedUser =
+    (userEmail || "").trim().toLowerCase() === "rrounak730@gmail.com";
+
   const [destination, setDestination] = useState(initialDestination);
   const [days, setDays] = useState("4");
   const [vibe, setVibe] = useState("Slow Travel & Zero Crowds");
@@ -222,7 +227,7 @@ export default function TravelPlannerView({
         triggerAuth();
         return;
       }
-    } else {
+    } else if (!isUnlimitedUser) {
       const usedToday = getDailyGuidesUsed();
       if (usedToday >= DAILY_GUIDE_LIMIT) {
         setGuideError(
@@ -254,6 +259,7 @@ export default function TravelPlannerView({
               vibe,
               budget,
               allowFallback: attempt === maxAttempts,
+              userEmail,
             }),
           });
 
@@ -281,7 +287,7 @@ export default function TravelPlannerView({
             }
 
             // Only count real AI/cached guides toward the daily/guest cap
-            if (!fallbackUsed) {
+            if (!fallbackUsed && !isUnlimitedUser) {
               if (!isLoggedIn) {
                 const used = Number(
                   localStorage.getItem(GUIDE_LIMIT_KEY) || "0"
@@ -478,7 +484,9 @@ export default function TravelPlannerView({
           Build a Quiet, Vibe-Matched Guide
         </h1>
         <p className="text-sm opacity-75 mt-1.5">
-          {isLoggedIn
+          {isUnlimitedUser
+            ? "Unlimited daily guides enabled for your account."
+            : isLoggedIn
             ? `${Math.max(0, DAILY_GUIDE_LIMIT - dailyUsed)} of ${DAILY_GUIDE_LIMIT} guides remaining today.`
             : "Guest preview: 1 free guide and 1 free trail chat before signing in."}
         </p>
