@@ -140,7 +140,11 @@ async function generateWithGemini(prompt: string): Promise<string | null> {
     return null;
   }
   const ai = new GoogleGenAI({ apiKey });
-  for (const model of ["gemini-3.5-flash-lite", "gemini-3.8-flash"]) {
+  for (const model of [
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-2.5-flash-lite",
+  ]) {
     try {
       const res = await ai.models.generateContent({
         model,
@@ -238,34 +242,62 @@ function buildDayPlan(
   return plans;
 }
 
-function extractBulletsFromSection(text: string, maxItems = 5): string[] {
-  if (!text) return [];
-  const lines = text
-    .split("\n")
-    .map((l) => l.replace(/^[*•\-–]+\s*/, "").trim())
-    .filter((l) => l.length > 18 && !l.startsWith("==="));
-
-  const results: string[] = [];
-  for (const line of lines) {
-    const trimmed = line.length > 170 ? `${line.slice(0, 167).trim()}...` : line;
-    results.push(trimmed);
-    if (results.length >= maxItems) break;
-  }
-  return results;
+function cleanWikitext(raw: string): string {
+  return raw
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g, "$1")
+    .replace(/\[https?:\/\/[^\s\]]+\s+([^\]]+)\]/g, "$1")
+    .replace(/\[https?:\/\/[^\s\]]+\]/g, "")
+    .replace(/'''?/g, "")
+    .replace(/\{\{[^}]+\}\}/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-function splitWikiSections(extract: string): Record<string, string> {
-  const sections: Record<string, string> = {};
-  const parts = extract.split(/\n==\s*([^=]+?)\s*==\n/);
-  sections["intro"] = (parts[0] || "").trim();
-  for (let i = 1; i < parts.length; i += 2) {
-    const title = (parts[i] || "").trim().toLowerCase();
-    const body = (parts[i + 1] || "").trim();
-    if (title && body) {
-      sections[title] = body;
-    }
+function parseWikivoyageListings(
+  wikitext: string,
+  tag: "see" | "do" | "eat" | "buy",
+  maxItems = 5
+): string[] {
+  const regex = new RegExp(
+    `\\{\\{\\s*${tag}\\s*\\|([\\s\\S]*?)\\}\\}`,
+    "gi"
+  );
+  const items: string[] = [];
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(wikitext)) !== null && items.length < maxItems) {
+    const body = match[1];
+    const nameMatch =
+      body.match(/\|\s*name\s*=\s*([^|\n]+)/i) ||
+      body.match(/^name\s*=\s*([^|\n]+)/i);
+    const contentMatch = body.match(/\|\s*content\s*=\s*([^|]+)/i);
+    const dirMatch = body.match(/\|\s*directions\s*=\s*([^|\n]+)/i);
+
+    const name = nameMatch ? cleanWikitext(nameMatch[1]) : "";
+    if (!name) continue;
+
+    const desc = contentMatch
+      ? cleanWikitext(contentMatch[1]).slice(0, 140)
+      : dirMatch
+      ? cleanWikitext(dirMatch[1]).slice(0, 120)
+      : "";
+
+    items.push(desc ? `${name} — ${desc}` : name);
   }
-  return sections;
+  return items;
+}
+
+function extractSectionText(wikitext: string, heading: string): string {
+  const regex = new RegExp(
+    `==\\s*${heading}\\s*==([\\s\\S]*?)(?=\\n==[^=]|$)`,
+    "i"
+  );
+  const match = wikitext.match(regex);
+  if (!match) return "";
+  return cleanWikitext(match[1]);
 }
 
 async function fetchWikivoyageFallback(
@@ -275,90 +307,86 @@ async function fetchWikivoyageFallback(
 ): Promise<{ guide: GuidePayload; source: string }> {
   const shortName = cleanDest.split(",")[0]?.trim() || cleanDest;
 
-  // 1. Try Wikivoyage structured travel guide first
+  // 1. Try Wikivoyage raw wikitext via Revisions API (captures {{see}}, {{do}}, {{eat}}, {{buy}})
   try {
-    const wvUrl = `[https://en.wikivoyage.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&titles=$](https://en.wikivoyage.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&titles=$){encodeURIComponent(
+    const wvUrl = `[https://en.wikivoyage.org/w/api.php?action=query&prop=revisions&rvslots=*&rvprop=content&redirects=1&format=json&formatversion=2&titles=$](https://en.wikivoyage.org/w/api.php?action=query&prop=revisions&rvslots=*&rvprop=content&redirects=1&format=json&formatversion=2&titles=$){encodeURIComponent(
       shortName
     )}`;
     const res = await fetch(wvUrl, {
-      headers: { "User-Agent": "TwoByTrail/1.0 (travel planner)" },
-      signal: AbortSignal.timeout(5000),
+      headers: {
+        "User-Agent": "TwoByTrail/1.0 ([https://two-by-trail.vercel.app](https://two-by-trail.vercel.app))",
+      },
+      signal: AbortSignal.timeout(6000),
     });
 
     if (res.ok) {
       const data = await res.json();
-      const pages = data?.query?.pages || {};
-      const page = Object.values(pages)[0] as
-        | { title?: string; extract?: string; missing?: string }
-        | undefined;
+      const page = data?.query?.pages?.[0];
+      const wikitext: string =
+        page?.revisions?.[0]?.slots?.main?.content || "";
 
-      if (page && !page.missing && page.extract && page.extract.length > 120) {
-        const sections = splitWikiSections(page.extract);
+      if (page && !page.missing && wikitext.length > 200) {
         const title = page.title || cleanDest;
 
-        const introRaw = sections["intro"] || "";
+        const introPart = wikitext.split(/\n==/)[0] || "";
+        const understandText = extractSectionText(wikitext, "Understand");
+        const rawSummary = cleanWikitext(introPart) || understandText;
         const summary =
-          introRaw.length > 360
-            ? `${introRaw.slice(0, 357).trim()}...`
-            : introRaw || `Travel guide for ${title}.`;
+          rawSummary.length > 340
+            ? `${rawSummary.slice(0, 337).trim()}...`
+            : rawSummary;
 
-        const getInRaw = sections["get in"] || "";
-        const howToReach = getInRaw
-          ? getInRaw.split("\n").filter(Boolean).slice(0, 2).join(" ").slice(0, 320)
+        const getInText = extractSectionText(wikitext, "Get in");
+        const howToReach = getInText
+          ? getInText.slice(0, 320).trim()
           : `Reach ${title} via the nearest major railway station or regional airport, then continue by local bus or cab.`;
 
-        const mustVisit = extractBulletsFromSection(sections["see"] || "", 5);
-        const offbeatSpots = extractBulletsFromSection(sections["do"] || "", 4);
-        const localFood = extractBulletsFromSection(sections["eat"] || "", 4);
-        const worthItBuys = extractBulletsFromSection(sections["buy"] || "", 3);
+        const climateText = extractSectionText(wikitext, "Climate");
+        const bestTime = climateText
+          ? climateText.slice(0, 220).trim()
+          : "October to March for most plains; shoulder months (Apr–Jun / Sep–Oct) for hill regions.";
 
-        const safeMustVisit =
-          mustVisit.length > 0
-            ? mustVisit
-            : [`Explore the main heritage core of ${title} early in the morning.`];
+        const mustVisit = parseWikivoyageListings(wikitext, "see", 6);
+        const offbeatSpots = parseWikivoyageListings(wikitext, "do", 4);
+        const localFood = parseWikivoyageListings(wikitext, "eat", 4);
+        const worthItBuys = parseWikivoyageListings(wikitext, "buy", 3);
 
-        return {
-          source: "Wikivoyage",
-          guide: {
-            destination: title,
-            summary,
-            bestTime:
-              "October to March for most plains; shoulder months (Apr–Jun / Sep–Oct) for hill regions.",
-            crowdLevel:
-              "Start early in the morning and avoid major holiday weekends for a calmer experience.",
-            howToReach,
-            mustVisit: safeMustVisit,
-            offbeatSpots:
-              offbeatSpots.length > 0
-                ? offbeatSpots
-                : [`Take an unhurried walk through quieter local lanes around ${title}.`],
-            localFood:
-              localFood.length > 0
-                ? localFood
-                : [`Try regional home-style specialties at small family-run eateries in ${title}.`],
-            worthItBuys:
-              worthItBuys.length > 0
-                ? worthItBuys
-                : [`Local crafts or regional produce directly from small workshops in ${title}.`],
-            dayPlan: buildDayPlan(
-              title,
-              dayCount,
-              vibeLabel,
-              safeMustVisit,
+        if (mustVisit.length > 0 || offbeatSpots.length > 0) {
+          return {
+            source: "Wikivoyage",
+            guide: {
+              destination: title,
+              summary:
+                summary ||
+                `${title} — travel guide structured for a ${vibeLabel.toLowerCase()} pace.`,
+              bestTime,
+              crowdLevel:
+                "Start early in the morning (before 9 AM) and avoid major holiday weekends for a calmer experience.",
+              howToReach,
+              mustVisit,
               offbeatSpots,
-              localFood
-            ),
-          },
-        };
+              localFood,
+              worthItBuys,
+              dayPlan: buildDayPlan(
+                title,
+                dayCount,
+                vibeLabel,
+                mustVisit,
+                offbeatSpots,
+                localFood
+              ),
+            },
+          };
+        }
       }
     }
   } catch (err) {
     console.warn("Wikivoyage fallback failed:", err);
   }
 
-  // 2. Fall back to Wikipedia summary if Wikivoyage has no page
+  // 2. Fall back to Wikipedia summary only if Wikivoyage has no page
   let title = cleanDest;
-  let summary = `A grounded travel overview for ${cleanDest}, tailored toward a ${vibeLabel.toLowerCase()} pace.`;
+  let summary = `Travel overview for ${cleanDest}. Tap Regenerate above to build a full day-by-day AI itinerary.`;
 
   try {
     const wikiRes = await fetch(
@@ -366,7 +394,9 @@ async function fetchWikivoyageFallback(
         shortName
       )}`,
       {
-        headers: { "User-Agent": "TwoByTrail/1.0 (travel planner)" },
+        headers: {
+          "User-Agent": "TwoByTrail/1.0 ([https://two-by-trail.vercel.app](https://two-by-trail.vercel.app))",
+        },
         signal: AbortSignal.timeout(4000),
       }
     );
@@ -381,20 +411,6 @@ async function fetchWikivoyageFallback(
     // keep default summary
   }
 
-  const mustVisit = [
-    `Central heritage stretch of ${title} — best explored early morning before crowds build.`,
-    `Primary scenic viewpoint or waterfront near ${title} — calmest around sunrise.`,
-  ];
-  const offbeatSpots = [
-    `Quieter surrounding lanes and neighboring villages outside central ${title}.`,
-  ];
-  const localFood = [
-    `Regional home-style meal at a local family-run eatery in ${title}.`,
-  ];
-  const worthItBuys = [
-    `Locally made crafts or regional specialties from small workshops in ${title}.`,
-  ];
-
   return {
     source: "Wikipedia",
     guide: {
@@ -403,20 +419,13 @@ async function fetchWikivoyageFallback(
       bestTime:
         "October to March for most plains; shoulder months (Apr–Jun / Sep–Oct) for hills.",
       crowdLevel:
-        "Varies by season — visit key spots early morning and avoid long weekends.",
+        "Visit key spots early morning and avoid long weekends.",
       howToReach: `Reach the nearest major railway station or airport serving ${title}, then take a regional bus or shared cab.`,
-      mustVisit,
-      offbeatSpots,
-      localFood,
-      worthItBuys,
-      dayPlan: buildDayPlan(
-        title,
-        dayCount,
-        vibeLabel,
-        mustVisit,
-        offbeatSpots,
-        localFood
-      ),
+      mustVisit: [],
+      offbeatSpots: [],
+      localFood: [],
+      worthItBuys: [],
+      dayPlan: [],
     },
   };
 }
@@ -643,10 +652,7 @@ Return ONLY valid JSON with these exact keys:
         guide = safeParseJson(raw);
       }
 
-      // If AI failed or returned invalid JSON:
       if (!guide) {
-        // On retry attempt (allowFallback: true), serve Wikivoyage/Wikipedia fallback
-        // WITHOUT caching to Supabase and WITHOUT deducting daily limit
         if (allowFallback) {
           const fallback = await fetchWikivoyageFallback(
             cleanDest,
@@ -663,7 +669,6 @@ Return ONLY valid JSON with these exact keys:
           });
         }
 
-        // On first attempt, return 503 so frontend silently waits 2s and retries
         return NextResponse.json(
           {
             error:
@@ -676,7 +681,6 @@ Return ONLY valid JSON with these exact keys:
       sources = ["Two by Trail AI"];
     }
 
-    // Save verified AI/Curated guide to Supabase cache
     const { error: upsertError } = await supabase.from("cached_guides").upsert(
       {
         cache_key: cacheKey,
