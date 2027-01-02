@@ -318,7 +318,6 @@ async function fetchWikivoyageFallback(
 ): Promise<{ guide: GuidePayload; source: string }> {
   const shortName = cleanDest.split(",")[0]?.trim() || cleanDest;
 
-  // 1. Try Wikivoyage raw wikitext via Revisions API (captures {{see}}, {{do}}, {{eat}}, {{buy}})
   try {
     const wvUrl = `[https://en.wikivoyage.org/w/api.php?action=query&prop=revisions&rvslots=*&rvprop=content&redirects=1&format=json&formatversion=2&titles=$](https://en.wikivoyage.org/w/api.php?action=query&prop=revisions&rvslots=*&rvprop=content&redirects=1&format=json&formatversion=2&titles=$){encodeURIComponent(
       shortName
@@ -395,7 +394,6 @@ async function fetchWikivoyageFallback(
     console.warn("Wikivoyage fallback failed:", err);
   }
 
-  // 2. Fall back to Wikipedia summary only if Wikivoyage has no page
   let title = cleanDest;
   let summary = `Travel overview for ${cleanDest}. Tap Regenerate above to build a full day-by-day AI itinerary.`;
 
@@ -457,7 +455,7 @@ async function fetchLiveWeather(cleanDest: string): Promise<WeatherResult> {
     ];
 
     for (const url of geoUrls) {
-      const geoRes = await fetch(url);
+      const geoRes = await fetch(url, { signal: AbortSignal.timeout(5000) });
       if (geoRes.ok) {
         const geoData = await geoRes.json();
         const place = geoData?.results?.[0];
@@ -472,7 +470,8 @@ async function fetchLiveWeather(cleanDest: string): Promise<WeatherResult> {
     if (lat === null || lon === null) return null;
 
     const wxRes = await fetch(
-      `[https://api.open-meteo.com/v1/forecast?latitude=$](https://api.open-meteo.com/v1/forecast?latitude=$){lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m,weather_code&timezone=auto`
+      `[https://api.open-meteo.com/v1/forecast?latitude=$](https://api.open-meteo.com/v1/forecast?latitude=$){lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m,weather_code&timezone=auto`,
+      { signal: AbortSignal.timeout(5000) }
     );
     if (!wxRes.ok) return null;
     const wxData = await wxRes.json();
@@ -501,7 +500,8 @@ async function fetchLiveWeather(cleanDest: string): Promise<WeatherResult> {
       windKmh: Math.round(cur.wind_speed_10m),
       summary: codeMap[cur.weather_code] || "Current conditions",
     };
-  } catch {
+  } catch (err) {
+    console.warn("Weather fetch failed:", err);
     return null;
   }
 }
@@ -556,7 +556,6 @@ export async function POST(req: Request) {
       vibeLabel
     )}`;
 
-    // 1. Check Supabase exact cache + base cache + live weather in parallel
     const [cacheRes, baseRes, weather] = await Promise.all([
       supabase
         .from("cached_guides")
@@ -587,7 +586,6 @@ export async function POST(req: Request) {
       });
     }
 
-    // 2. Check curated destinations table if present
     const destRes = await supabase
       .from("destinations")
       .select("*")
@@ -650,8 +648,6 @@ export async function POST(req: Request) {
       const baseGuide = (baseRes.data?.guide || null) as GuidePayload | null;
       const openRouterTimeout = allowFallback ? 8000 : 15000;
 
-      // 3a. Fast path: if we already have a cached base guide for this destination/budget/vibe,
-      // only ask AI to build the dayPlan for the requested dayCount (e.g., 2 -> 5 days).
       if (baseGuide && Array.isArray(baseGuide.mustVisit)) {
         const deltaPrompt = `You are Two by Trail, a specialist travel planner for India.
 Build ONLY a ${dayCount}-day itinerary ("dayPlan") for "${
@@ -698,7 +694,6 @@ Exact count required: ${dayCount} items.`;
         }
       }
 
-      // 3b. Full generation via Gemini -> OpenRouter
       if (!guide) {
         const prompt = `You are Two by Trail, a specialist travel planner for India.
 Create a deeply practical, real-world travel guide for "${cleanDest}" (${dayCount} days, ${budgetLabel} budget, vibe: "${vibeLabel}").
@@ -770,7 +765,6 @@ Return ONLY valid JSON with these exact keys:
       }
     }
 
-    // Save verified AI/Curated guide (exact key + reusable base key) to Supabase cache
     const isValidDayCount =
       Array.isArray(guide.dayPlan) && guide.dayPlan.length === dayCount;
 

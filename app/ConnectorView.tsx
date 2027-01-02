@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "./supabaseClient";
 import {
@@ -93,6 +93,8 @@ export default function ConnectorView({
   const [introDraft, setIntroDraft] = useState("");
   const [requestNotice, setRequestNotice] = useState<string | null>(null);
 
+  const chatBoxRef = useRef<HTMLDivElement | null>(null);
+
   const fetchConnectorData = async () => {
     setLoading(true);
     const [profilesRes, blocksRes, reqsRes] = await Promise.all([
@@ -146,12 +148,17 @@ export default function ConnectorView({
     );
 
   useEffect(() => {
-    if (!chatWith) return;
+    if (!chatWith) {
+      setMessages([]);
+      return;
+    }
     const req = getRequestWith(chatWith.id);
     if (req?.status !== "accepted") {
       setMessages([]);
       return;
     }
+
+    let cancelled = false;
 
     const loadMessages = async () => {
       const { data } = await supabase
@@ -161,11 +168,59 @@ export default function ConnectorView({
           `and(sender_id.eq.${user.id},receiver_id.eq.${chatWith.id}),and(sender_id.eq.${chatWith.id},receiver_id.eq.${user.id})`
         )
         .order("created_at", { ascending: true });
-      if (data) setMessages(data as Message[]);
+      if (!cancelled && data) {
+        setMessages(data as Message[]);
+      }
     };
     loadMessages();
+
+    const channel = supabase
+      .channel(`dm:${[user.id, chatWith.id].sort().join(":")}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `receiver_id=eq.${user.id}`,
+        },
+        (payload) => {
+          const incoming = payload.new as Message;
+          if (incoming.sender_id !== chatWith.id) return;
+          setMessages((prev) =>
+            prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
+          );
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `sender_id=eq.${user.id}`,
+        },
+        (payload) => {
+          const outgoing = payload.new as Message;
+          if (outgoing.receiver_id !== chatWith.id) return;
+          setMessages((prev) =>
+            prev.some((m) => m.id === outgoing.id) ? prev : [...prev, outgoing]
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatWith, user.id, chatRequests]);
+  }, [chatWith?.id, user.id, chatRequests]);
+
+  useEffect(() => {
+    if (!chatBoxRef.current) return;
+    chatBoxRef.current.scrollTop = chatBoxRef.current.scrollHeight;
+  }, [messages.length, chatWith?.id]);
 
   const toggleVibe = (vibe: string) => {
     setMyVibes((prev) =>
@@ -260,7 +315,10 @@ export default function ConnectorView({
       .single();
 
     if (data) {
-      setMessages((prev) => [...prev, data as Message]);
+      const sent = data as Message;
+      setMessages((prev) =>
+        prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]
+      );
       setDraft("");
     }
   };
@@ -524,7 +582,10 @@ export default function ConnectorView({
           {/* State 4: Accepted — Full Live Chat */}
           {activeRequest?.status === "accepted" && (
             <>
-              <div className="space-y-2.5 max-h-60 overflow-y-auto mb-4 pr-1">
+              <div
+                ref={chatBoxRef}
+                className="space-y-2.5 max-h-60 overflow-y-auto mb-4 pr-1"
+              >
                 {messages.length === 0 ? (
                   <p className="text-xs opacity-60">
                     Request accepted! Say hi and share your route.
