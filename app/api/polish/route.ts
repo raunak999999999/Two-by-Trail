@@ -10,6 +10,9 @@ const supabase = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
+const norm = (value: string) =>
+  value.trim().toLowerCase().replace(/\s+/g, " ");
+
 const VIBE_DIRECTIVES: Record<string, string> = {
   "Slow Travel & Zero Crowds": `
 - START TIME: 08:30 AM – 09:30 AM (unhurried mornings, never rush).
@@ -179,10 +182,11 @@ ${JSON.stringify(guide)}`;
       );
     }
 
-    // Build a vibe-aware cache key so switching vibes never overwrites another vibe's cache
     const effectiveCacheKey =
       cacheKey ||
-      `${destination.trim().toLowerCase()}|${days}|${String(budget).toLowerCase()}|${String(vibe).trim().toLowerCase()}`;
+      `v3|${norm(String(destination))}|${Number(days) || 4}|${norm(
+        String(budget || "Moderate")
+      )}|${norm(String(vibe || "Slow Travel & Zero Crowds"))}`;
 
     await supabase.from("cached_guides").upsert(
       {

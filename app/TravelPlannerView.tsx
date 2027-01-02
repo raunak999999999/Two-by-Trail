@@ -4,6 +4,10 @@ import { useState, useEffect } from "react";
 
 const GUIDE_LIMIT_KEY = "tbt_guest_guides_used";
 const CHAT_LIMIT_KEY = "tbt_guest_chats_used";
+const DAILY_GUIDE_LIMIT = 3;
+const DAILY_LIMIT_KEY = "tbt_daily_guides";
+const PREVIOUS_GUIDES_KEY = "tbt_previous_guides";
+const MAX_SAVED_GUIDES = 15;
 
 const LOADING_STEPS = [
   "Mapping quiet routes & hidden detours...",
@@ -37,8 +41,67 @@ type GuideData = {
   dayPlan?: { day: string; plan: string }[];
 };
 
+type GuideState = GuideData | string | null;
+type WeatherState = WeatherData | null;
+
+type SavedGuide = {
+  id: string;
+  destination: string;
+  days: string;
+  budget: string;
+  vibe: string;
+  guide: GuideData;
+  weather: WeatherData | null;
+  isFallback?: boolean;
+  savedAt: string;
+};
+
 const norm = (value: string) =>
   value.trim().toLowerCase().replace(/\s+/g, " ");
+
+function getTodayKey() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getDailyGuidesUsed(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const saved = JSON.parse(localStorage.getItem(DAILY_LIMIT_KEY) || "{}");
+    return saved.date === getTodayKey() ? Number(saved.count) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function incrementDailyGuidesUsed(): number {
+  const count = getDailyGuidesUsed() + 1;
+  localStorage.setItem(
+    DAILY_LIMIT_KEY,
+    JSON.stringify({ date: getTodayKey(), count })
+  );
+  return count;
+}
+
+function loadSavedGuides(): SavedGuide[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(PREVIOUS_GUIDES_KEY);
+    return raw ? (JSON.parse(raw) as SavedGuide[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedGuides(list: SavedGuide[]) {
+  try {
+    localStorage.setItem(
+      PREVIOUS_GUIDES_KEY,
+      JSON.stringify(list.slice(0, MAX_SAVED_GUIDES))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export default function TravelPlannerView({
   darkMode,
@@ -55,12 +118,15 @@ export default function TravelPlannerView({
   const [days, setDays] = useState("4");
   const [vibe, setVibe] = useState("Slow Travel & Zero Crowds");
   const [budget, setBudget] = useState("Moderate");
-  const [guide, setGuide] = useState<GuideData | string | null>(null);
-  const [weather, setWeather] = useState<WeatherData | null>(null);
-  const [fromCache, setFromCache] = useState(false);
+  const [guide, setGuide] = useState<GuideState>(null);
+  const [weather, setWeather] = useState<WeatherState>(null);
+  const [isFallback, setIsFallback] = useState(false);
   const [loadingGuide, setLoadingGuide] = useState(false);
   const [guideError, setGuideError] = useState<string>("");
   const [loadingStep, setLoadingStep] = useState(0);
+
+  const [dailyUsed, setDailyUsed] = useState(0);
+  const [previousGuides, setPreviousGuides] = useState<SavedGuide[]>([]);
 
   const [polishing, setPolishing] = useState(false);
   const [polishError, setPolishError] = useState("");
@@ -73,6 +139,11 @@ export default function TravelPlannerView({
     },
   ]);
   const [loadingChat, setLoadingChat] = useState(false);
+
+  useEffect(() => {
+    setDailyUsed(getDailyGuidesUsed());
+    setPreviousGuides(loadSavedGuides());
+  }, []);
 
   useEffect(() => {
     if (initialDestination) {
@@ -97,10 +168,53 @@ export default function TravelPlannerView({
     }
   };
 
+  const saveGuideToHistory = (entry: Omit<SavedGuide, "id" | "savedAt">) => {
+    const id = `${norm(entry.destination)}|${entry.days}|${norm(
+      entry.budget
+    )}|${norm(entry.vibe)}`;
+    const newItem: SavedGuide = {
+      ...entry,
+      id,
+      savedAt: new Date().toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+      }),
+    };
+
+    setPreviousGuides((prev) => {
+      const updated = [newItem, ...prev.filter((g) => g.id !== id)].slice(
+        0,
+        MAX_SAVED_GUIDES
+      );
+      persistSavedGuides(updated);
+      return updated;
+    });
+  };
+
+  const handleOpenSavedGuide = (item: SavedGuide) => {
+    setDestination(item.destination);
+    setDays(item.days);
+    setBudget(item.budget);
+    setVibe(item.vibe);
+    setGuide(item.guide);
+    setWeather(item.weather);
+    setIsFallback(Boolean(item.isFallback));
+    setGuideError("");
+    setPolishError("");
+  };
+
+  const handleDeleteSavedGuide = (id: string) => {
+    setPreviousGuides((prev) => {
+      const updated = prev.filter((g) => g.id !== id);
+      persistSavedGuides(updated);
+      return updated;
+    });
+  };
+
   const handleGenerateGuide = async (e: React.FormEvent) => {
     e.preventDefault();
     const target = destination.trim();
-    if (!target) return;
+    if (!target || loadingGuide) return;
 
     if (!isLoggedIn) {
       const used = Number(localStorage.getItem(GUIDE_LIMIT_KEY) || "0");
@@ -108,53 +222,102 @@ export default function TravelPlannerView({
         triggerAuth();
         return;
       }
-      localStorage.setItem(GUIDE_LIMIT_KEY, String(used + 1));
+    } else {
+      const usedToday = getDailyGuidesUsed();
+      if (usedToday >= DAILY_GUIDE_LIMIT) {
+        setGuideError(
+          "You've reached your daily limit of 3 guides. Reopen any saved guide below or come back tomorrow!"
+        );
+        return;
+      }
     }
 
     setLoadingGuide(true);
     setGuide(null);
     setWeather(null);
+    setIsFallback(false);
     setGuideError("");
     setPolishError("");
-    setFromCache(false);
+
+    const dayCount = Math.min(Math.max(Number(days) || 4, 1), 21);
+    const maxAttempts = 2;
 
     try {
-      const res = await fetch("/api/plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          destination: target,
-          days: Number(days) || 4,
-          vibe,
-          budget,
-        }),
-      });
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const res = await fetch("/api/plan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              destination: target,
+              days: dayCount,
+              vibe,
+              budget,
+              allowFallback: attempt === maxAttempts,
+            }),
+          });
 
-      if (res.ok) {
-        const data = await res.json();
-        setFromCache(Boolean(data.fromCache));
-        setWeather(data.weather || null);
-        if (data.guide && typeof data.guide === "object") {
-          setGuide(data.guide as GuideData);
-        } else {
-          setGuide(
-            data.plan ||
-              (typeof data.guide === "string" ? data.guide : null) ||
-              data.text ||
-              JSON.stringify(data, null, 2)
+          const data = await res.json().catch(() => null);
+
+          if (res.ok && data?.guide) {
+            const fallbackUsed = Boolean(data.isFallback);
+            setWeather(data.weather || null);
+            setIsFallback(fallbackUsed);
+
+            if (typeof data.guide === "object") {
+              const guideObj = data.guide as GuideData;
+              setGuide(guideObj);
+              saveGuideToHistory({
+                destination: guideObj.destination || target,
+                days: String(dayCount),
+                budget,
+                vibe,
+                guide: guideObj,
+                weather: data.weather || null,
+                isFallback: fallbackUsed,
+              });
+            } else {
+              setGuide(String(data.guide));
+            }
+
+            // Only count real AI/cached guides toward the daily/guest cap
+            if (!fallbackUsed) {
+              if (!isLoggedIn) {
+                const used = Number(
+                  localStorage.getItem(GUIDE_LIMIT_KEY) || "0"
+                );
+                localStorage.setItem(GUIDE_LIMIT_KEY, String(used + 1));
+              } else {
+                setDailyUsed(incrementDailyGuidesUsed());
+              }
+            }
+            return;
+          }
+
+          if (
+            (res.status === 502 || res.status === 503) &&
+            attempt < maxAttempts
+          ) {
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
+          }
+
+          setGuideError(
+            data?.error ||
+              "Our live trail researcher is briefly busy right now. Please try again in a few seconds."
           );
+          return;
+        } catch {
+          if (attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
+          }
+          setGuideError(
+            "Could not generate a live guide right now. Please try again."
+          );
+          return;
         }
-      } else {
-        const errData = await res.json().catch(() => null);
-        setGuideError(
-          errData?.error ||
-            "Our live trail researcher is briefly busy right now. Please try again in a few seconds."
-        );
       }
-    } catch {
-      setGuideError(
-        "Could not generate a live guide right now. Please try again."
-      );
     } finally {
       setLoadingGuide(false);
     }
@@ -166,35 +329,69 @@ export default function TravelPlannerView({
     setPolishError("");
 
     const dayCount = Math.min(Math.max(Number(days) || 4, 1), 21);
-    const cacheKey = `v2|${norm(destination)}|${dayCount}|${norm(budget)}|${norm(
+    const cacheKey = `v3|${norm(destination)}|${dayCount}|${norm(budget)}|${norm(
       vibe
     )}`;
 
+    const payload = JSON.stringify({
+      guide,
+      destination,
+      days: dayCount,
+      budget,
+      vibe,
+      cacheKey,
+    });
+
+    const maxAttempts = 2;
+
     try {
-      const res = await fetch("/api/polish", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          guide,
-          destination,
-          days: dayCount,
-          budget,
-          vibe,
-          cacheKey,
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (res.ok && data?.guide) {
-        setGuide(data.guide as GuideData);
-        setFromCache(true);
-      } else {
-        setPolishError(
-          data?.error ||
-            "AI polish is busy right now — your base guide is still ready."
-        );
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const res = await fetch("/api/polish", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload,
+          });
+          const data = await res.json().catch(() => null);
+
+          if (res.ok && data?.guide) {
+            const polished = data.guide as GuideData;
+            setGuide(polished);
+            setIsFallback(false);
+            saveGuideToHistory({
+              destination: polished.destination || destination,
+              days: String(dayCount),
+              budget,
+              vibe,
+              guide: polished,
+              weather,
+              isFallback: false,
+            });
+            return;
+          }
+
+          if (
+            (res.status === 502 || res.status === 503) &&
+            attempt < maxAttempts
+          ) {
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
+          }
+
+          setPolishError(
+            data?.error ||
+              "Could not regenerate right now — your current guide is unchanged."
+          );
+          return;
+        } catch {
+          if (attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
+          }
+          setPolishError("Network error while regenerating. Please try again.");
+          return;
+        }
       }
-    } catch {
-      setPolishError("Network error while polishing.");
     } finally {
       setPolishing(false);
     }
@@ -282,7 +479,7 @@ export default function TravelPlannerView({
         </h1>
         <p className="text-sm opacity-75 mt-1.5">
           {isLoggedIn
-            ? "Unlimited guides and trail chat unlocked."
+            ? `${Math.max(0, DAILY_GUIDE_LIMIT - dailyUsed)} of ${DAILY_GUIDE_LIMIT} guides remaining today.`
             : "Guest preview: 1 free guide and 1 free trail chat before signing in."}
         </p>
       </div>
@@ -356,6 +553,57 @@ export default function TravelPlannerView({
         </div>
       </form>
 
+      {previousGuides.length > 0 && (
+        <section className={`p-5 sm:p-6 rounded-xl border space-y-3 ${cardClass}`}>
+          <div className="flex items-center justify-between">
+            <h2 className="font-[family-name:var(--font-space-mono)] text-xs uppercase tracking-wider text-[#C9A24D]">
+              Previous Guides ({previousGuides.length})
+            </h2>
+            <span className="text-[11px] opacity-60">
+              Click any guide to reopen
+            </span>
+          </div>
+
+          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-3">
+            {previousGuides.map((item) => (
+              <div
+                key={item.id}
+                onClick={() => handleOpenSavedGuide(item)}
+                className={`group relative p-3.5 rounded-lg border cursor-pointer transition ${
+                  darkMode
+                    ? "bg-[#141716] border-[#C9A24D]/20 hover:border-[#C9A24D]/55"
+                    : "bg-white border-[#065F46]/15 hover:border-[#065F46]/45"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteSavedGuide(item.id);
+                  }}
+                  aria-label="Remove saved guide"
+                  className="absolute top-2 right-2 text-xs opacity-40 hover:opacity-100 px-1.5 py-0.5 rounded"
+                >
+                  ✕
+                </button>
+
+                <p className="font-[family-name:var(--font-playfair)] font-semibold text-base pr-5 truncate">
+                  {item.guide.destination || item.destination}
+                </p>
+                <p className="text-xs opacity-75 mt-0.5 truncate">
+                  {item.days} {Number(item.days) === 1 ? "day" : "days"} ·{" "}
+                  {item.budget}
+                </p>
+                <div className="flex items-center justify-between mt-2 text-[11px] opacity-60">
+                  <span className="truncate pr-2">{item.vibe}</span>
+                  <span className="shrink-0">{item.savedAt}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {loadingGuide && (
         <div
           className={`p-5 rounded-xl border flex items-center gap-4 ${cardClass}`}
@@ -366,8 +614,8 @@ export default function TravelPlannerView({
               {LOADING_STEPS[loadingStep]}
             </p>
             <p className="text-xs opacity-65">
-              Researching {destination || "your route"} — cached guides load
-              almost instantaneously next time.
+              Researching {destination || "your route"} — crafting your tailored
+              day-by-day trail guide.
             </p>
           </div>
         </div>
@@ -389,19 +637,14 @@ export default function TravelPlannerView({
                   : `Your ${destination} Route`}
               </h2>
               <div className="flex items-center gap-2">
-                {fromCache && (
-                  <span className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#065F46]/20 text-[#C9A24D] border border-[#C9A24D]/30">
-                    Instant Cache
-                  </span>
-                )}
-                {typeof guide === "object" && (
+                {typeof guide === "object" && isFallback && (
                   <button
                     type="button"
                     onClick={handlePolishGuide}
                     disabled={polishing}
                     className="font-[family-name:var(--font-space-mono)] text-[10px] uppercase tracking-wider px-3 py-1 rounded-full border border-[#C9A24D]/40 text-[#C9A24D] hover:bg-[#C9A24D]/10 transition disabled:opacity-50"
                   >
-                    {polishing ? "Polishing..." : "Polish with AI"}
+                    {polishing ? "Refreshing..." : "Regenerate"}
                   </button>
                 )}
               </div>
